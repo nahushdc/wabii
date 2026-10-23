@@ -8,6 +8,8 @@ import { calculateStreak } from '@/lib/streak';
 import { WarmBackground, WARM_BG_COLOR } from '@/components/warm-background';
 import { LinearGradient } from 'expo-linear-gradient';
 import { clearLocalJournalData, currentUserId, getPendingEntries, syncPendingEntries } from '@/lib/offline-entries';
+import { DEV_TOOLS_EMAIL, expireSavedSession, isPretendingOffline, onDevToolsChange, setPretendOffline } from '@/lib/dev-tools';
+import { ReliableSwitch } from '@/components/reliable-switch';
 
 function getInitials(nameOrEmail: string) {
   const parts = nameOrEmail.split(/[\s@]+/);
@@ -86,6 +88,29 @@ export default function ProfileScreen() {
   const [totalWords, setTotalWords] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [pretendOffline, setPretendOfflineState] = useState(false);
+
+  useEffect(() => {
+    isPretendingOffline().then(setPretendOfflineState);
+    return onDevToolsChange(() => { isPretendingOffline().then(setPretendOfflineState); });
+  }, []);
+
+  function handleExpireSession() {
+    Alert.alert(
+      'Expire my sign-in?',
+      'This marks your saved sign-in as expired, as if the app had been left for hours. For the test: turn on "Pretend I have no internet", then close and reopen the app.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Expire it',
+          onPress: async () => {
+            const result = await expireSavedSession(process.env.EXPO_PUBLIC_SUPABASE_URL!).catch(() => 'none' as const);
+            Alert.alert(result === 'expired' ? 'Done' : 'Nothing to expire', result === 'expired' ? 'Your saved sign-in is now expired.' : 'No saved sign-in was found.');
+          },
+        },
+      ]
+    );
+  }
 
   useEffect(() => {
     async function fetchData() {
@@ -231,6 +256,30 @@ export default function ProfileScreen() {
             <MenuItem label="How we keep it private" icon="shield" onPress={() => router.push('/privacy-intro?from=profile')} />
             <MenuItem label="Help" icon="help-circle" onPress={() => router.push('/help')} />
           </View>
+
+          {/* Owner-only test switches */}
+          {email === DEV_TOOLS_EMAIL && (
+            <View style={{ paddingHorizontal: 24, marginBottom: 24 }}>
+              <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: '#c4b9b0', marginBottom: 6 }}>
+                Developer
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 16 }}>
+                <View style={{ flex: 1, marginRight: 12 }}>
+                  <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 16, color: '#1c1917' }}>Pretend I have no internet</Text>
+                  <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 11.5, color: '#a8a29e', marginTop: 1 }}>
+                    Every request fails, like airplane mode. Stays on after a restart.
+                  </Text>
+                </View>
+                <ReliableSwitch
+                  value={pretendOffline}
+                  onValueChange={on => setPretendOffline(on)}
+                  trackColor={{ false: '#e7e5e4', true: '#F5C7B0' }}
+                  thumbColor={pretendOffline ? '#E85D2C' : '#ffffff'}
+                />
+              </View>
+              <MenuItem label="Expire my sign-in now" subtitle="Test what happens after an hour offline" icon="clock" onPress={handleExpireSession} />
+            </View>
+          )}
 
           {/* Sign out */}
           <View style={{ paddingHorizontal: 24 }}>

@@ -22,6 +22,8 @@ import {
   rememberUserId, getRememberedUserId, forgetRememberedUser,
   cacheOnboardingComplete, getCachedOnboardingComplete, cacheAppLock, getCachedAppLock,
 } from '@/lib/offline-session';
+import { resetDevTools } from '@/lib/dev-tools';
+import { DevOfflineBanner } from '@/components/dev-offline-banner';
 import * as Notifications from 'expo-notifications';
 import { useFonts } from 'expo-font';
 import {
@@ -238,6 +240,7 @@ export default function RootLayout() {
       }
       if (event === 'SIGNED_OUT') {
         forgetRememberedUser();
+        resetDevTools();
         posthog?.reset();
         identifiedUserIdRef.current = null;
         setOnboardingComplete(undefined);
@@ -280,6 +283,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }} />
       <StatusBar style="dark" />
       <UpdateBanner />
+      <DevOfflineBanner />
       {session && appLock?.enabled && locked && appLock.hash && appLock.salt && (
         <AppLockScreen
           pinHash={appLock.hash}

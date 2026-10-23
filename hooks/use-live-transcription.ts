@@ -5,6 +5,7 @@ import { useSharedValue } from 'react-native-reanimated';
 import { supabase } from '@/lib/supabase';
 import { VoiceStreamManager, VoicePath, VoiceSocket } from '@/lib/voice-stream';
 import { playRecordingStoppedAlert } from '@/lib/voice-alert';
+import { isPretendingOffline } from '@/lib/dev-tools';
 
 // English-only (Nova-3 monolingual) for now — the multilingual/code-switching
 // model is noticeably slower, and English-only is also more accurate when
@@ -55,6 +56,8 @@ function deepgramUrl(language: string) {
 // 'direct': straight to Deepgram with a one-time key (no 150-second limit).
 // 'relay': through our server function, kept as the fallback.
 async function openSocket(path: VoicePath, language: string): Promise<VoiceSocket> {
+  // The owner's offline test switch also covers voice, which uses WebSockets.
+  if (await isPretendingOffline()) throw new Error('Could not connect for live transcription.');
   let socket: WebSocket;
   if (path === 'direct') {
     const { data, error } = await supabase.functions.invoke('deepgram-token');
