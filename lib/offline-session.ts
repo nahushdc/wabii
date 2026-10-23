@@ -58,3 +58,24 @@ export async function getCachedAppLock(userId: string): Promise<CachedAppLock | 
   const cached = await read<{ userId: string } & CachedAppLock>(LOCK_KEY);
   return cached && cached.userId === userId ? { enabled: cached.enabled, hash: cached.hash, salt: cached.salt } : null;
 }
+
+export type StoredSession = {
+  user: { id: string; email?: string; user_metadata?: Record<string, any> };
+  access_token?: string;
+  expires_at?: number;
+};
+
+// The signed-in session exactly as supabase saved it on the phone, read
+// directly: no network, and no waiting on supabase's own startup, which stalls
+// for ~25 seconds when it can't renew an expired token.
+export async function readStoredSession(): Promise<StoredSession | null> {
+  try {
+    const host = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL!).hostname.split('.')[0];
+    const raw = await SecureStore.getItemAsync(`sb-${host}-auth-token`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.user?.id ? (parsed as StoredSession) : null;
+  } catch {
+    return null;
+  }
+}

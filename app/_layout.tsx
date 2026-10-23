@@ -19,10 +19,11 @@ import { UpdateBanner } from '@/components/update-banner';
 import { syncPendingEntries } from '@/lib/offline-entries';
 import { hasSeenPrivacyIntro } from '@/lib/privacy-intro';
 import {
-  rememberUserId, getRememberedUserId, forgetRememberedUser,
+  rememberUserId, getRememberedUserId, forgetRememberedUser, readStoredSession,
   cacheOnboardingComplete, getCachedOnboardingComplete, cacheAppLock, getCachedAppLock,
 } from '@/lib/offline-session';
 import { resetDevTools } from '@/lib/dev-tools';
+import { isOnline } from '@/lib/connectivity';
 import { DevOfflineBanner } from '@/components/dev-offline-banner';
 import * as Notifications from 'expo-notifications';
 import { useFonts } from 'expo-font';
@@ -81,6 +82,8 @@ function AuthGuard({ session, onboardingComplete }: { session: Session | null | 
 
 async function loadOnboardingComplete(userId: string): Promise<boolean> {
   rememberUserId(userId);
+  // Offline, use what was last known instead of waiting on a request that stalls.
+  if (!(await isOnline())) return (await getCachedOnboardingComplete(userId)) ?? true;
   const { data, error } = await supabase.from('users').select('onboarding_complete, force_onboarding').eq('id', userId).single();
   // No connection (or the server is down): don't send someone who has
   // finished onboarding back through it. PGRST116 just means "no row yet",
@@ -106,9 +109,17 @@ async function offlineSession(error: { name?: string } | null): Promise<Session 
   return { user: { id: userId }, access_token: '', refresh_token: '', expires_in: 0, token_type: 'bearer' } as unknown as Session;
 }
 
+// The signed-in session as saved on the phone, with no network involved.
+async function savedSession(): Promise<Session | null> {
+  const stored = await readStoredSession();
+  if (!stored) return null;
+  return { ...stored, access_token: stored.access_token ?? '', refresh_token: '', expires_in: 0, token_type: 'bearer' } as unknown as Session;
+}
+
 type AppLockSettings = { enabled: boolean; hash: string | null; salt: string | null };
 
 async function loadAppLockSettings(userId: string): Promise<AppLockSettings> {
+  if (!(await isOnline())) return (await getCachedAppLock(userId)) ?? { enabled: false, hash: null, salt: null };
   const { data, error } = await supabase
     .from('users')
     .select('app_lock_enabled, app_lock_pin_hash, app_lock_pin_salt')
@@ -189,8 +200,18 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    supabase.auth.getSession().then(async ({ data: { session: stored }, error: sessionError }) => {
-      const session = stored ?? (await offlineSession(sessionError));
+    // Offline, asking supabase for the session stalls for ~25 seconds while it
+    // tries to renew an expired token, and the launch screen waits on it. So
+    // check the connection first and read the saved session directly if there
+    // isn't one.
+    isOnline().then(async (online) => {
+      let session: Session | null;
+      if (online) {
+        const { data: { session: stored }, error: sessionError } = await supabase.auth.getSession();
+        session = stored ?? (await offlineSession(sessionError));
+      } else {
+        session = await savedSession();
+      }
       setSession(session);
       if (session?.user?.id) {
         if (identifiedUserIdRef.current !== session.user.id) {
@@ -201,7 +222,7 @@ export default function RootLayout() {
         setOnboardingComplete(complete);
         // Already-onboarded users keep getting registered automatically on app open,
         // as before. New users get this deferred to the end of the onboarding flow.
-        if (complete) {
+        if (complete && online) {
           registerForPushNotifications(session.user.id);
           syncAllReminderNotifications();
           syncPendingEntries();
@@ -271,6 +292,14 @@ export default function RootLayout() {
     });
     return () => sub.remove();
   }, [appLock?.enabled, session, onboardingComplete]);
+
+  // Entries written offline upload shortly after the connection returns, even
+  // if the app stays open on the same screen.
+  useEffect(() => {
+    if (!session || !onboardingComplete) return;
+    const id = setInterval(() => { syncPendingEntries(); }, 30_000);
+    return () => clearInterval(id);
+  }, [session, onboardingComplete]);
 
   if (!fontsLoaded) {
     return <WarmBackground />;

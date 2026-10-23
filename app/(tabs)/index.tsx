@@ -8,6 +8,8 @@ import { WarmBackground } from '@/components/warm-background';
 import { SpinningRing } from '@/components/spinning-ring';
 import { COLORS } from '@/constants/colors';
 import { calculateStreak } from '@/lib/streak';
+import { readStoredSession } from '@/lib/offline-session';
+import { isOnline } from '@/lib/connectivity';
 import { cacheEntries, currentUserId, getPendingEntries, loadCachedEntries, onEntriesSynced, syncPendingEntries } from '@/lib/offline-entries';
 
 type Entry = {
@@ -121,32 +123,17 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
+    // Read from the saved session, so the name shows even with no connection.
+    readStoredSession().then(stored => {
+      const user = stored?.user;
       if (!user) return;
       const name = user.user_metadata?.full_name ?? user.user_metadata?.name ?? '';
       if (name) setFirstName(getFirstName(name));
     });
   }, []);
 
-  async function fetchAll() {
-    // Entries saved offline are still waiting on the phone: try to send
-    // them, and show them here in the meantime.
-    syncPendingEntries();
-
-    const [entryRes, { data: conversationData }] = await Promise.all([
-      supabase.from('journal_entries').select('id, content, created_at').order('created_at', { ascending: false }),
-      supabase.from('chat_conversations').select('entry_id'),
-    ]);
-
-    // With no connection, fall back to the copy kept on the phone.
-    let entries: Entry[];
-    if (entryRes.error) {
-      entries = await loadCachedEntries();
-    } else {
-      entries = entryRes.data ?? [];
-      cacheEntries(entries);
-    }
-
+  // Merge what is saved on the phone with entries still waiting to upload.
+  async function showEntries(entries: Entry[], chatIds?: Set<string>) {
     const userId = await currentUserId();
     const known = new Set(entries.map(e => e.id));
     const waiting = (await getPendingEntries()).filter(p => p.user_id === userId && !known.has(p.id));
@@ -159,7 +146,34 @@ export default function HomeScreen() {
     setHasEntries(merged.length > 0);
     setSections(groupByDate(merged));
     setStreak(calculateStreak(merged.map(e => e.created_at)));
-    setChatEntryIds(new Set((conversationData ?? []).map(c => c.entry_id)));
+    if (chatIds) setChatEntryIds(chatIds);
+  }
+
+  async function fetchAll() {
+    // Entries saved offline are still waiting on the phone: try to send them.
+    syncPendingEntries();
+
+    // Show what is on the phone straight away; never make it wait on the
+    // network. (With nothing saved yet, keep the spinner until the server
+    // answers instead of flashing the empty state.)
+    const cached = await loadCachedEntries();
+    await showEntries(cached);
+    const online = await isOnline();
+    if (cached.length > 0 || !online) setLoading(false);
+
+    // No connection: that is everything there is to show.
+    if (!online) return;
+
+    const [entryRes, { data: conversationData }] = await Promise.all([
+      supabase.from('journal_entries').select('id, content, created_at').order('created_at', { ascending: false }),
+      supabase.from('chat_conversations').select('entry_id'),
+    ]);
+    // The server couldn't be reached after all: keep the phone's copy.
+    if (entryRes.error) return;
+
+    const entries = entryRes.data ?? [];
+    cacheEntries(entries);
+    await showEntries(entries, new Set((conversationData ?? []).map(c => c.entry_id)));
   }
 
   // When a background upload finishes, refresh so "on this phone" tags clear.

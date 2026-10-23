@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { supabase } from '@/lib/supabase';
-import { getRememberedUserId, rememberUserId } from '@/lib/offline-session';
+import { getRememberedUserId, readStoredSession, rememberUserId } from '@/lib/offline-session';
+import { isOnline } from '@/lib/connectivity';
 
 // Offline-first journaling. A new entry is written to a small JSON file on the
 // phone first and uploaded in the background, so saving never depends on a
@@ -55,15 +56,14 @@ export function newEntryId(): string {
   });
 }
 
-// getSession reads the stored session, so unlike getUser it needs no network.
-// But once the access token has expired it has to refresh it first, which
-// can't happen offline, and then it reports no session. Fall back to the
-// account remembered from the last time we saw one, so saving still works.
+// Who is signed in, answered from what is saved on the phone. Asking supabase
+// (getSession) would wait on a token renewal that stalls for ~25 seconds when
+// offline, which would hold up saving an entry.
 export async function currentUserId(): Promise<string | null> {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (session?.user?.id) {
-    rememberUserId(session.user.id);
-    return session.user.id;
+  const stored = await readStoredSession();
+  if (stored?.user?.id) {
+    rememberUserId(stored.user.id);
+    return stored.user.id;
   }
   return getRememberedUserId();
 }
@@ -105,6 +105,8 @@ async function runSync() {
   // Only this account's entries: someone else signing in on the same phone
   // must never upload another account's writing under their own name.
   const pending = (await getPendingEntries()).filter(p => p.user_id === userId);
+  // Nothing waiting, or no connection: nothing to do (and nothing to stall on).
+  if (pending.length === 0 || !(await isOnline())) return;
   let uploaded = false;
 
   for (const entry of pending) {
