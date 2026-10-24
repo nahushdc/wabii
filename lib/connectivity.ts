@@ -12,8 +12,9 @@ const FRESH_FOR_MS = 5000;
 let last: { at: number; online: boolean } | null = null;
 let inFlight: Promise<boolean> | null = null;
 
-export function isOnline(): Promise<boolean> {
-  if (last && Date.now() - last.at < FRESH_FOR_MS) return Promise.resolve(last.online);
+// `force` skips the saved answer, for when someone taps "Try again".
+export function isOnline(force = false): Promise<boolean> {
+  if (!force && last && Date.now() - last.at < FRESH_FOR_MS) return Promise.resolve(last.online);
   if (inFlight) return inFlight;
   inFlight = probe().finally(() => { inFlight = null; });
   return inFlight;

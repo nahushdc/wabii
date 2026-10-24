@@ -6,6 +6,8 @@ import { supabase } from '@/lib/supabase';
 import { WarmBackground } from '@/components/warm-background';
 import { COLORS } from '@/constants/colors';
 import { openSearch } from '@/lib/open-search';
+import { isOnline } from '@/lib/connectivity';
+import { OfflineState } from '@/components/offline-state';
 import { fetchPursuitCounts, startPursuit } from '@/lib/pursuits';
 
 type ThemeOption = { id: string; name: string };
@@ -224,100 +226,133 @@ export default function SearchScreen() {
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [selectedTypes, setSelectedTypes] = useState<Set<FeedType>>(new Set(ALL_FEED_TYPES));
 
-  useFocusEffect(
-    useCallback(() => {
+  // Everything on this tab comes from the server, so it is only asked for when
+  // the server can be reached. Offline, the tab shows one message instead of
+  // waiting on requests that would stall.
+  // null until the first check has finished, so the tab never flashes its empty
+  // state while we find out.
+  const [offline, setOffline] = useState<boolean | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  function loadReflect() {
+    supabase
+      .from('prompt_themes')
+      .select('id, name')
+      .eq('status', 'active')
+      .order('created_at', { ascending: false })
+      .then(({ data }) => setThemes(data ?? []));
+
+    supabase
+      .from('monthly_digests')
+      .select('id, content, month_start, seen_at, insights')
+      .order('month_start', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => setLatestMonthly(data ?? null));
+
+    supabase
+      .from('weekly_digests')
+      .select('id, week_start, seen_at, insights')
+      .order('week_start', { ascending: false })
+      .limit(10)
+      .then(({ data }) => setWeeklyDigests((data ?? []) as WeeklyDigestSummary[]));
+
+    supabase
+      .from('journal_entries')
+      .select('prompt_theme_id')
+      .not('prompt_theme_id', 'is', null)
+      .then(({ data }) => {
+        const counts: Record<string, number> = {};
+        for (const row of data ?? []) {
+          const id = row.prompt_theme_id as string;
+          counts[id] = (counts[id] ?? 0) + 1;
+        }
+        setPursuitCounts(counts);
+      });
+    fetchPursuitCounts().then(counts => { if (counts) setPursuitCounts(prev => ({ ...prev, ...counts })); });
+
+    Promise.all([
       supabase
-        .from('prompt_themes')
-        .select('id, name')
-        .eq('status', 'active')
+        .from('search_history')
+        .select('id, query, created_at')
         .order('created_at', { ascending: false })
-        .then(({ data }) => setThemes(data ?? []));
-
+        .limit(30),
       supabase
-        .from('monthly_digests')
-        .select('id, content, month_start, seen_at, insights')
-        .order('month_start', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-        .then(({ data }) => setLatestMonthly(data ?? null));
-
+        .from('chat_conversations')
+        .select('id, updated_at, entry_id, journal_entries(content), chat_messages(id)')
+        .not('entry_id', 'is', null)
+        .order('updated_at', { ascending: false })
+        .limit(30),
+      supabase
+        .from('theme_insights')
+        .select('id, created_at, prompt_themes(name)')
+        .order('created_at', { ascending: false })
+        .limit(30),
       supabase
         .from('weekly_digests')
-        .select('id, week_start, seen_at, insights')
+        .select('id, content, week_start, insights')
         .order('week_start', { ascending: false })
-        .limit(10)
-        .then(({ data }) => setWeeklyDigests((data ?? []) as WeeklyDigestSummary[]));
-
+        .limit(30),
       supabase
-        .from('journal_entries')
-        .select('prompt_theme_id')
-        .not('prompt_theme_id', 'is', null)
-        .then(({ data }) => {
-          const counts: Record<string, number> = {};
-          for (const row of data ?? []) {
-            const id = row.prompt_theme_id as string;
-            counts[id] = (counts[id] ?? 0) + 1;
-          }
-          setPursuitCounts(counts);
-        });
-      fetchPursuitCounts().then(counts => { if (counts) setPursuitCounts(prev => ({ ...prev, ...counts })); });
+        .from('monthly_digests')
+        .select('id, content, month_start, insights')
+        .order('month_start', { ascending: false })
+        .limit(24),
+    ]).then(([searchRes, chatRes, insightRes, weeklyRes, monthlyRes]) => {
+      const searches: FeedItem[] = (searchRes.data ?? []).map(s => ({
+        type: 'search', id: s.id, created_at: s.created_at, query: s.query,
+      }));
+      const chats: FeedItem[] = (chatRes.data ?? [])
+        .filter((c: any) => (c.chat_messages?.length ?? 0) >= 2)
+        .map((c: any) => ({
+          type: 'chat', id: c.id, created_at: c.updated_at, entryId: c.entry_id,
+          preview: c.journal_entries?.content ?? '',
+        }));
+      const insights: FeedItem[] = (insightRes.data ?? []).map((i: any) => ({
+        type: 'insight', id: i.id, created_at: i.created_at,
+        themeName: i.prompt_themes?.name ?? 'Theme',
+      }));
+      const weeklyReflections: FeedItem[] = (weeklyRes.data ?? []).map(w => ({
+        type: 'reflection', id: w.id, created_at: w.week_start, period: 'weekly', content: w.content, insights: w.insights ?? null,
+      }));
+      const monthlyReflections: FeedItem[] = (monthlyRes.data ?? []).map(m => ({
+        type: 'reflection', id: m.id, created_at: m.month_start, period: 'monthly', content: m.content, insights: m.insights ?? null,
+      }));
 
-      Promise.all([
-        supabase
-          .from('search_history')
-          .select('id, query, created_at')
-          .order('created_at', { ascending: false })
-          .limit(30),
-        supabase
-          .from('chat_conversations')
-          .select('id, updated_at, entry_id, journal_entries(content), chat_messages(id)')
-          .not('entry_id', 'is', null)
-          .order('updated_at', { ascending: false })
-          .limit(30),
-        supabase
-          .from('theme_insights')
-          .select('id, created_at, prompt_themes(name)')
-          .order('created_at', { ascending: false })
-          .limit(30),
-        supabase
-          .from('weekly_digests')
-          .select('id, content, week_start, insights')
-          .order('week_start', { ascending: false })
-          .limit(30),
-        supabase
-          .from('monthly_digests')
-          .select('id, content, month_start, insights')
-          .order('month_start', { ascending: false })
-          .limit(24),
-      ]).then(([searchRes, chatRes, insightRes, weeklyRes, monthlyRes]) => {
-        const searches: FeedItem[] = (searchRes.data ?? []).map(s => ({
-          type: 'search', id: s.id, created_at: s.created_at, query: s.query,
-        }));
-        const chats: FeedItem[] = (chatRes.data ?? [])
-          .filter((c: any) => (c.chat_messages?.length ?? 0) >= 2)
-          .map((c: any) => ({
-            type: 'chat', id: c.id, created_at: c.updated_at, entryId: c.entry_id,
-            preview: c.journal_entries?.content ?? '',
-          }));
-        const insights: FeedItem[] = (insightRes.data ?? []).map((i: any) => ({
-          type: 'insight', id: i.id, created_at: i.created_at,
-          themeName: i.prompt_themes?.name ?? 'Theme',
-        }));
-        const weeklyReflections: FeedItem[] = (weeklyRes.data ?? []).map(w => ({
-          type: 'reflection', id: w.id, created_at: w.week_start, period: 'weekly', content: w.content, insights: w.insights ?? null,
-        }));
-        const monthlyReflections: FeedItem[] = (monthlyRes.data ?? []).map(m => ({
-          type: 'reflection', id: m.id, created_at: m.month_start, period: 'monthly', content: m.content, insights: m.insights ?? null,
-        }));
+      setFeed(
+        [...searches, ...chats, ...insights, ...weeklyReflections, ...monthlyReflections].sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        )
+      );
+    });
+  }
 
-        setFeed(
-          [...searches, ...chats, ...insights, ...weeklyReflections, ...monthlyReflections].sort(
-            (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-          )
-        );
-      });
+  async function checkConnection(force: boolean) {
+    const online = await isOnline(force);
+    setOffline(!online);
+    if (online) loadReflect();
+    return online;
+  }
+
+  useFocusEffect(
+    useCallback(() => {
+      checkConnection(false);
     }, [])
   );
+
+  // While the offline message is showing, look again every few seconds so it
+  // clears by itself once the connection is back.
+  useEffect(() => {
+    if (!offline) return;
+    const id = setInterval(() => { checkConnection(true); }, 6000);
+    return () => clearInterval(id);
+  }, [offline]);
+
+  async function retry() {
+    setChecking(true);
+    await checkConnection(true);
+    setChecking(false);
+  }
 
   const filteredFeed = selectedTypes.size === ALL_FEED_TYPES.length
     ? feed
@@ -516,6 +551,32 @@ export default function SearchScreen() {
       )}
     </>
   );
+
+  if (offline === null) {
+    return (
+      <WarmBackground style={{ alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator color="#E85D2C" />
+      </WarmBackground>
+    );
+  }
+
+  if (offline) {
+    return (
+      <WarmBackground>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingTop: 64, paddingBottom: 6 }}>
+          <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 18, color: '#1c1917' }}>Reflect</Text>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' }}>
+            <Feather name="search" size={18} color="#d6cdc3" />
+          </View>
+        </View>
+        <OfflineState
+          body="Reflections, pursuits and search need internet. Your entries are safe on your phone."
+          onRetry={retry}
+          checking={checking}
+        />
+      </WarmBackground>
+    );
+  }
 
   return (
     <WarmBackground>
