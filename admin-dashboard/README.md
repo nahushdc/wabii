@@ -18,19 +18,17 @@ Open http://localhost:5173/?mock to click through the screens with sample data (
 2. Deploy the functions. Login-check settings are pinned in `supabase/config.toml`:
    `supabase functions deploy admin-prompts admin-notifications admin-deepgram admin-stats chat journal-chat search-entries suggest-pursuits theme-insights weekly-digest monthly-digest send-reminders transcribe-voice-live`
 3. For the Deepgram credit panel, set a key that can read billing: `supabase secrets set DEEPGRAM_BILLING_KEY=...`
-4. For Google sign-in, add the panel's address (e.g. `http://localhost:5173` and the hosted URL) under Authentication → URL Configuration → Redirect URLs.
+4. For Google sign-in, add the panel's address (`http://localhost:4300`, and `http://localhost:5173` if you use the dev server) under Authentication → URL Configuration → Redirect URLs.
 
-## Hosting (Railway)
-
-The panel is static files served by `serve` (`npm start`, listens on `$PORT`). Search engines are told not to index it (`serve.json`).
-
-From this folder:
+## Always-on on this Mac
 
 ```bash
-railway init --name wabii-admin
-railway variables --set EXPO_PUBLIC_SUPABASE_URL=https://vkuxebtqryiphzeoecay.supabase.co --set EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon key from ../.env.local>
-railway up
-railway domain
+npm run local:install
 ```
 
-The two variables are read at build time. Then add the address `railway domain` prints to Supabase → Authentication → URL Configuration → Redirect URLs, so Google sign-in returns to the panel.
+Builds the panel and serves it at **http://localhost:4300**, starting by itself at login (a macOS login agent, `com.wabii.control-panel`). It only listens on this computer, so other devices on the network can't reach it. The built files live in `~/Library/Application Support/Wabii Control Panel`, and the log in `~/Library/Logs/Wabii Control Panel.log`.
+
+- After changing the panel's code, run `npm run local:install` again to publish the new version.
+- To remove it completely: `npm run local:uninstall`.
+- For the Google button, add `http://localhost:4300` in Supabase → Authentication → URL Configuration → Redirect URLs.
+- `?mock` sample data only works in `npm run dev`, never in this version.
