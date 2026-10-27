@@ -5,11 +5,13 @@ import SignIn from './SignIn';
 import Prompts from './Prompts';
 import Notifications from './Notifications';
 import Voice from './Voice';
+import Roadmap from './Roadmap';
 
 const TABS = [
   { id: 'prompts', label: 'Prompts' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'voice', label: 'Voice & Deepgram' },
+  { id: 'roadmap', label: 'Roadmap' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -90,6 +92,7 @@ export default function App() {
         {tab === 'prompts' && <Prompts />}
         {tab === 'notifications' && <Notifications />}
         {tab === 'voice' && <Voice />}
+        {tab === 'roadmap' && <Roadmap />}
       </main>
     </div>
   );

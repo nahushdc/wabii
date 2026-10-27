@@ -1,6 +1,7 @@
 // Sample data for ?mock mode (local dev only). Lets the screens be built and
 // checked without deployed functions or a signed-in admin.
 import type { NotificationMessage, PromptRow, PromptVersion, Zone } from './api';
+import type { Feature, RoadmapData, Status } from './roadmap-api';
 
 const prompts: PromptRow[] = [
   {
@@ -158,5 +159,76 @@ export async function mockCall(fn: string, body: Record<string, unknown>): Promi
     }
     default:
       throw new Error(`No sample data for ${fn} ${String(body.action ?? '')}`);
+  }
+}
+
+// --- Roadmap (stands in for the Google Sheet script) -----------------------
+
+const ROADMAP_STATUSES: Status[] = ['Feature requests', 'Under review', 'Planned', 'In progress', 'Launched'];
+let mockId = 100;
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
+const roadmap: Feature[] = [
+  { id: 'f1', title: 'Export entries as PDF', status: 'Feature requests', raw_status: 'Feature requests', description: 'Let people download a date range of entries as a PDF, to keep or share with a therapist.', created_at: daysAgo(20), updated_at: daysAgo(2),
+    people: [{ id: 'p1', name: 'Priya S.', email: 'priya@example.com', added_at: daysAgo(20) }, { id: 'p2', name: 'Arjun', email: '', added_at: daysAgo(5) }] },
+  { id: 'f2', title: 'Dark mode', status: 'Feature requests', raw_status: 'someday', description: '', created_at: daysAgo(15), updated_at: daysAgo(15),
+    people: [{ id: 'p3', name: '', email: 'dan@example.com', added_at: daysAgo(15) }] },
+  { id: 'f3', title: 'Journal from photos', status: 'Under review', raw_status: 'Under review', description: 'Pick a photo and start an entry about it.', created_at: daysAgo(12), updated_at: daysAgo(3), people: [] },
+  { id: 'f4', title: 'Hindi voice journaling', status: 'Planned', raw_status: 'Planned', description: 'Speak in Hindi, or mix Hindi and English, and get an accurate transcript.\n\nAsked for most by people in India.', created_at: daysAgo(30), updated_at: daysAgo(1),
+    people: [{ id: 'p4', name: 'Meera', email: 'meera@example.com', added_at: daysAgo(30) }, { id: 'p5', name: 'Rahul K.', email: 'rahul@example.com', added_at: daysAgo(10) }, { id: 'p6', name: 'Sana', email: '', added_at: daysAgo(4) }] },
+  { id: 'f5', title: 'Proactive reminders', status: 'In progress', raw_status: 'In progress', description: 'A follow-up nudge if no entry was written after a reminder.', created_at: daysAgo(40), updated_at: daysAgo(6),
+    people: [{ id: 'p7', name: 'Leo', email: 'leo@example.com', added_at: daysAgo(40) }] },
+];
+
+function roadmapError(message: string): never {
+  throw new Error(message);
+}
+
+export async function mockRoadmap(action: string, body: Record<string, unknown>): Promise<unknown> {
+  await wait();
+  const now = new Date().toISOString();
+  const find = (id: unknown) => roadmap.find((f) => f.id === id) ?? roadmapError('That feature is no longer in the sheet. Refresh the page.');
+  switch (action) {
+    case 'list':
+      return structuredClone({ statuses: ROADMAP_STATUSES, features: roadmap } satisfies RoadmapData);
+    case 'create_feature': {
+      const title = String(body.title ?? '').trim();
+      if (!title) roadmapError('Give the feature a title.');
+      const status = ROADMAP_STATUSES.includes(body.status as Status) ? body.status as Status : 'Feature requests';
+      const id = `f${++mockId}`;
+      roadmap.push({ id, title, status, raw_status: status, description: String(body.description ?? '').trim(), created_at: now, updated_at: now, people: [] });
+      return { id };
+    }
+    case 'update_feature': {
+      const f = find(body.id);
+      if (body.title !== undefined) {
+        if (!String(body.title).trim()) roadmapError('The title can’t be empty.');
+        f.title = String(body.title).trim();
+      }
+      if (body.status !== undefined) { f.status = body.status as Status; f.raw_status = f.status; }
+      if (body.description !== undefined) f.description = String(body.description).trim();
+      f.updated_at = now;
+      return { id: f.id };
+    }
+    case 'delete_feature': {
+      const i = roadmap.findIndex((f) => f.id === body.id);
+      if (i >= 0) roadmap.splice(i, 1);
+      return { id: body.id };
+    }
+    case 'add_person': {
+      const f = find(body.feature_id);
+      const name = String(body.name ?? '').trim();
+      const email = String(body.email ?? '').trim().toLowerCase();
+      if (!name && !email) roadmapError('Add a name or an email.');
+      if (email && f.people.some((p) => p.email === email)) roadmapError(`${email} is already on this feature.`);
+      const id = `p${++mockId}`;
+      f.people.push({ id, name, email, added_at: now });
+      f.updated_at = now;
+      return { id };
+    }
+    case 'remove_person':
+      for (const f of roadmap) f.people = f.people.filter((p) => p.id !== body.id);
+      return { id: body.id };
+    default:
+      roadmapError('Unknown action.');
   }
 }

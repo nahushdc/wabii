@@ -32,3 +32,22 @@ Builds the panel and serves it at **http://localhost:4300**, starting by itself 
 - To remove it completely: `npm run local:uninstall`.
 - For the Google button, add `http://localhost:4300` in Supabase → Authentication → URL Configuration → Redirect URLs.
 - `?mock` sample data only works in `npm run dev`, never in this version.
+
+## Roadmap (Google Sheet)
+
+The Roadmap tab reads and writes a Google Sheet through a small Apps Script (`roadmap/Code.gs`). Nothing sends email.
+
+**One-time setup (about 5 minutes):**
+
+1. Create a new Google Sheet (sheets.new) and name it, e.g. "Wabii roadmap".
+2. In the sheet: **Extensions → Apps Script**. Delete the sample code, paste all of `roadmap/Code.gs`, and click **Save**.
+3. In the function dropdown at the top, pick **setup** and click **Run**. Google asks for permission to see and edit this spreadsheet: choose your account → **Advanced** → **Go to … (unsafe)** → **Allow**. (It says "unsafe" only because it's your own unpublished script.)
+4. Open **Execution log** and copy the private key it printed. You can find it again later under **Project Settings → Script Properties → ROADMAP_KEY**.
+5. **Deploy → New deployment** → gear icon → **Web app**. Set **Execute as: Me** and **Who has access: Anyone**, then **Deploy** and copy the **Web app URL** (ends in `/exec`).
+6. In the control panel's **Roadmap** tab, paste the URL and the key, then **Connect**.
+
+"Anyone" is needed because the browser can't sign in to Google on the script's behalf. The private key is what keeps everyone else out: without it the script answers nothing.
+
+**Editing the sheet by hand** works too. In **Features**, type a title and pick a status from the dropdown; the id fills itself in the next time the tab loads. In **People**, the `feature_id` column must match a feature's id. Click **Refresh** in the tab to see sheet edits.
+
+**Changing the script later:** paste the new code, then **Deploy → Manage deployments → ✎ → Version: New version → Deploy**. The URL stays the same.
