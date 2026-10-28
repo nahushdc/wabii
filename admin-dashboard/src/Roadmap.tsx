@@ -162,8 +162,14 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
 
       {data && !tagsSupported && (
         <Banner kind="warn">
-          Your sheet’s script is an older version, so tags can’t be saved yet. Update it in Apps Script
-          (steps in <code>admin-dashboard/README.md</code> → “Changing the script later”), then click Refresh.
+          <strong>Your sheet’s script is an older version, so tags can’t be saved yet.</strong>
+          <ol className="steps">
+            <li>In your Google Sheet, open <strong>Extensions → Apps Script</strong>.</li>
+            <li>Replace all the code with the new <code>Code.gs</code> and press Save.</li>
+            <li>Pick <strong>setup</strong> next to ▷ Run and click Run.</li>
+            <li><strong>Deploy → Manage deployments → ✎ → Version: New version → Deploy.</strong></li>
+            <li>Click Refresh here.</li>
+          </ol>
         </Banner>
       )}
 
