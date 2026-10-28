@@ -73,7 +73,7 @@ function ConnectForm({ initial, onConnected, onCancel, onDisconnect }: {
         </label>
         {error && <Banner kind="error">{error}</Banner>}
         <div className="actions">
-          <button className="btn primary" disabled={busy}>{busy ? 'Connecting…' : 'Connect'}</button>
+          <button className="btn primary" disabled={busy}>{busy ? <><Dots />Connecting</> : 'Connect'}</button>
           {onCancel && <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>}
           {onDisconnect && <button type="button" className="btn ghost danger" onClick={onDisconnect}>Disconnect</button>}
         </div>
@@ -127,10 +127,72 @@ export function TagPill({ tag }: { tag: Tag | '' | undefined }) {
   return <span className={`tag-pill tag-${tag.replace(/\s+/g, '-').toLowerCase()}`}>{tag}</span>;
 }
 
+export function Dots({ label }: { label?: string }) {
+  return (
+    <span className="dots" role={label ? 'status' : undefined} aria-label={label}>
+      <i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" />
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Saving model: every change shows on screen immediately, then goes into one
+// queue that sends it to the sheet in order. When the queue empties, the board
+// quietly re-reads the sheet, which also undoes any change the sheet refused.
+
+type SyncState = { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
+
+export type RoadmapActions = {
+  updateFeature: (id: string, patch: Partial<Pick<Feature, 'title' | 'description' | 'status' | 'tag' | 'priority'>>) => void;
+  addPerson: (featureId: string, name: string, email: string) => void;
+  removePerson: (featureId: string, personId: string) => void;
+  createFeature: (fields: Record<string, unknown>) => Promise<string>;
+  deleteFeature: (id: string) => Promise<void>;
+};
+
+const LOADING_LINES = [
+  'Talking to your Google Sheet…',
+  'Fetching the latest roadmap…',
+  'Lining up the lanes…',
+  'Counting the people who asked…',
+  'Almost there…',
+];
+
+function LoadingLine() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((n) => (n + 1) % LOADING_LINES.length), 1400);
+    return () => clearInterval(t);
+  }, []);
+  return <p key={i} className="loading-line muted" role="status">{LOADING_LINES[i]}</p>;
+}
+
+function SkeletonBoard() {
+  return (
+    <div className="lanes" aria-hidden="true">
+      {STATUSES.map((status, li) => (
+        <section key={status} className="lane">
+          <h2 className="lane-head"><span>{status}</span></h2>
+          {Array.from({ length: li % 2 === 0 ? 2 : 1 }, (_, k) => (
+            <div key={k} className="ghost-card" style={{ animationDelay: `${li * 0.12 + k * 0.1}s` }} />
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function SyncBadge({ state }: { state: SyncState | undefined }) {
+  if (!state) return null;
+  if (state.kind === 'saving') return <span className="sync-badge saving"><Dots />Saving to sheet</span>;
+  if (state.kind === 'saved') return <span className="sync-badge saved">✓ Saved</span>;
+  return <span className="sync-badge failed" title={state.message}>Couldn’t save · {state.message}</span>;
+}
+
 function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConnection: () => void }) {
   const [data, setData] = useState<RoadmapData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<Open>(null);
   const [filter, setFilterState] = useState<Filter>(loadFilter);
   const setFilter = (f: Filter) => {
@@ -143,18 +205,141 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
     try { localStorage.setItem(PRIORITY_FILTER_KEY, p); } catch { /* remembered for this visit only */ }
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // --- the save queue ------------------------------------------------------
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingTotal = useRef(0);
+  const pendingByFeature = useRef(new Map<string, number>());
+  const version = useRef(0); // bumps on every on-screen change
+  const realIds = useRef(new Map<string, string>()); // temporary person id → id in the sheet
+  const hadFailure = useRef(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [sync, setSync] = useState<Record<string, SyncState>>({});
+  useUnsavedWarning(pendingCount > 0);
+
+  const setSyncFor = useCallback((id: string, state: SyncState | null) => {
+    setSync((prev) => {
+      const next = { ...prev };
+      if (state) next[id] = state; else delete next[id];
+      return next;
+    });
+  }, []);
+
+  const clearLater = useCallback((id: string, kind: SyncState['kind'], ms: number) => {
+    setTimeout(() => setSync((prev) => {
+      if (prev[id]?.kind !== kind) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    }), ms);
+  }, []);
+
+  const load = useCallback(async (mode: 'first' | 'refresh' | 'quiet') => {
+    if (mode === 'refresh') setRefreshing(true);
+    const startedAt = version.current;
     try {
-      setData(await callRoadmap<RoadmapData>(conn, 'list'));
+      const fresh = await callRoadmap<RoadmapData>(conn, 'list');
+      // Don't overwrite changes made on screen while this was loading.
+      if (version.current === startedAt && pendingTotal.current === 0) {
+        setData(fresh);
+        realIds.current.clear();
+      }
       setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (mode === 'quiet') {
+        if (hadFailure.current) setError('Some changes couldn’t be saved, and the sheet couldn’t be re-read. Click Refresh to see what’s saved.');
+      } else {
+        setError((e as Error).message);
+      }
     }
-    setLoading(false);
+    hadFailure.current = false;
+    if (mode === 'refresh') setRefreshing(false);
   }, [conn]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load('first'); }, [load]);
+
+  // Runs `remote` after everything already queued, and tracks it per request.
+  const runQueued = useCallback(<T,>(featureId: string, remote: () => Promise<T>): Promise<T> => {
+    pendingTotal.current += 1;
+    pendingByFeature.current.set(featureId, (pendingByFeature.current.get(featureId) ?? 0) + 1);
+    setPendingCount(pendingTotal.current);
+    setSyncFor(featureId, { kind: 'saving' });
+
+    const result = queue.current.then(remote);
+    queue.current = result.then(
+      () => {
+        const left = (pendingByFeature.current.get(featureId) ?? 1) - 1;
+        pendingByFeature.current.set(featureId, left);
+        if (left === 0) { setSyncFor(featureId, { kind: 'saved' }); clearLater(featureId, 'saved', 1600); }
+      },
+      (err: Error) => {
+        const left = (pendingByFeature.current.get(featureId) ?? 1) - 1;
+        pendingByFeature.current.set(featureId, left);
+        hadFailure.current = true;
+        setSyncFor(featureId, { kind: 'error', message: `${err.message} The board now shows what’s in the sheet.` });
+        clearLater(featureId, 'error', 7000);
+      },
+    ).finally(() => {
+      pendingTotal.current -= 1;
+      setPendingCount(pendingTotal.current);
+      if (pendingTotal.current === 0) load('quiet');
+    });
+    return result;
+  }, [clearLater, load, setSyncFor]);
+
+  const patchFeatures = useCallback((fn: (features: Feature[]) => Feature[]) => {
+    version.current += 1;
+    setData((d) => (d ? { ...d, features: fn(d.features) } : d));
+  }, []);
+
+  const actions: RoadmapActions = {
+    updateFeature: (id, patch) => {
+      const now = new Date().toISOString();
+      patchFeatures((fs) => fs.map((f) => (f.id === id ? { ...f, ...patch, ...(patch.status ? { raw_status: patch.status } : {}), updated_at: now } : f)));
+      runQueued(id, () => callRoadmap(conn, 'update_feature', { id, ...patch })).catch(() => {});
+    },
+    addPerson: (featureId, name, email) => {
+      const tempId = `tmp-${Math.random().toString(36).slice(2, 10)}`;
+      patchFeatures((fs) => fs.map((f) => (f.id === featureId
+        ? { ...f, people: [...f.people, { id: tempId, name, email, added_at: new Date().toISOString() }] }
+        : f)));
+      runQueued(featureId, async () => {
+        const { id } = await callRoadmap<{ id: string }>(conn, 'add_person', { feature_id: featureId, name, email });
+        realIds.current.set(tempId, id);
+      }).catch(() => {});
+    },
+    removePerson: (featureId, personId) => {
+      patchFeatures((fs) => fs.map((f) => (f.id === featureId ? { ...f, people: f.people.filter((p) => p.id !== personId) } : f)));
+      // Looked up when it runs: by then an earlier queued add has its real id.
+      runQueued(featureId, () => callRoadmap(conn, 'remove_person', { id: realIds.current.get(personId) ?? personId })).catch(() => {});
+    },
+    createFeature: async (fields) => {
+      const { id } = await runQueued('__new', () => callRoadmap<{ id: string }>(conn, 'create_feature', fields));
+      const now = new Date().toISOString();
+      patchFeatures((fs) => [...fs, {
+        id,
+        title: String(fields.title ?? '').trim(),
+        status: (fields.status as Status) ?? 'Feature requests',
+        raw_status: String(fields.status ?? 'Feature requests'),
+        tag: (fields.tag as Tag | '') ?? '',
+        priority: (fields.priority as Priority | '') ?? '',
+        description: String(fields.description ?? '').trim(),
+        created_at: now,
+        updated_at: now,
+        people: [],
+      }]);
+      return id;
+    },
+    deleteFeature: async (id) => {
+      await runQueued(id, () => callRoadmap(conn, 'delete_feature', { id }));
+      patchFeatures((fs) => fs.filter((f) => f.id !== id));
+    },
+  };
+
+  async function manualRefresh() {
+    setRefreshing(true);
+    await queue.current.catch(() => {}); // let queued saves land first
+    await load('refresh');
+  }
 
   const allFeatures = data?.features ?? [];
   // An older sheet script doesn't save tags or priorities; the tab says so.
@@ -170,6 +355,7 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
     prio !== 'Any' && allFeatures.some((f) => !f.priority) && 'ones without a priority show under Any priority',
   ].filter(Boolean).join(' · ');
   const openFeature = open?.mode === 'edit' ? allFeatures.find((f) => f.id === open.id) ?? null : null;
+  const busyWithSheet = !data && !error ? true : refreshing || pendingCount > 0;
 
   // The feature was deleted in the sheet while its panel was open.
   useEffect(() => {
@@ -178,14 +364,21 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
 
   return (
     <div className="stack-lg">
+      <div className={`sheet-bar ${busyWithSheet ? 'on' : ''}`} aria-hidden="true"><i /></div>
+
       <div className="row between wrap">
         <div>
           <h1>Roadmap</h1>
-          <p className="muted">Feature requests and who asked for them. Stored in your Google Sheet.</p>
+          <p className="muted">
+            Feature requests and who asked for them. Stored in your Google Sheet.
+            {pendingCount > 0 && <span className="saving-note"> <Dots />Saving {pendingCount === 1 ? '1 change' : `${pendingCount} changes`}…</span>}
+          </p>
         </div>
         <div className="actions">
           <button className="btn primary" onClick={() => setOpen({ mode: 'new' })} disabled={!data}>+ New request</button>
-          <button className="btn ghost" onClick={load} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button>
+          <button className="btn ghost" onClick={manualRefresh} disabled={refreshing || !data}>
+            {refreshing ? <><Dots />Refreshing</> : 'Refresh'}
+          </button>
           {!MOCK && <button className="btn ghost" onClick={onEditConnection}>Sheet connection</button>}
         </div>
       </div>
@@ -193,10 +386,16 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
       {error && (
         <Banner kind="error">
           {error}{' '}
-          <button className="link-btn" onClick={load}>Try again</button>
+          <button className="link-btn" onClick={() => (data ? manualRefresh() : load('first'))}>Try again</button>
         </Banner>
       )}
-      {!data && !error && <p className="muted">Loading the roadmap…</p>}
+
+      {!data && !error && (
+        <>
+          <LoadingLine />
+          <SkeletonBoard />
+        </>
+      )}
 
       {data && !scriptCurrent && (
         <Banner kind="warn">
@@ -235,7 +434,7 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
       )}
 
       {data && (
-        <div className="lanes">
+        <div className="lanes board-in">
           {STATUSES.map((status) => {
             const items = features.filter((f) => f.status === status).sort(byPriority);
             return (
@@ -243,7 +442,11 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
                 <h2 className="lane-head"><span>{status}</span><span className="muted">{items.length}</span></h2>
                 {items.length === 0 && <p className="lane-empty small muted">Nothing here yet</p>}
                 {items.map((f) => (
-                  <button key={f.id} className="feature-card" onClick={() => setOpen({ mode: 'edit', id: f.id })}>
+                  <button
+                    key={f.id}
+                    className={`feature-card ${sync[f.id]?.kind === 'saving' ? 'is-saving' : ''}`}
+                    onClick={() => setOpen({ mode: 'edit', id: f.id })}
+                  >
                     <span className="feature-title">{f.title}</span>
                     <span className="feature-meta small muted">
                       <PriorityPill priority={f.priority} />
@@ -253,6 +456,7 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
                     {f.raw_status && f.raw_status !== f.status && (
                       <span className="feature-warn small">Sheet says “{f.raw_status}”</span>
                     )}
+                    <SyncBadge state={sync[f.id]} />
                   </button>
                 ))}
               </section>
@@ -264,14 +468,14 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
       {open && (open.mode === 'new' || openFeature) && (
         <FeaturePanel
           key={open.mode === 'new' ? 'new' : open.id}
-          conn={conn}
           feature={openFeature}
+          sync={openFeature ? sync[openFeature.id] : undefined}
+          actions={actions}
           scriptCurrent={scriptCurrent}
           defaultTag={filter === 'All' ? 'Product' : filter}
           defaultPriority={prio === 'Any' ? '' : prio}
           onClose={() => setOpen(null)}
-          onCreated={async (id) => { await load(); setOpen({ mode: 'edit', id }); }}
-          onChanged={load}
+          onCreated={(id) => setOpen({ mode: 'edit', id })}
         />
       )}
     </div>
@@ -280,36 +484,38 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
 
 // ---------------------------------------------------------------------------
 
-function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriority, onClose, onCreated, onChanged }: {
-  conn: Connection | null;
+function FeaturePanel({ feature, sync, actions, scriptCurrent, defaultTag, defaultPriority, onClose, onCreated }: {
   feature: Feature | null; // null = creating a new one
+  sync: SyncState | undefined;
+  actions: RoadmapActions;
   scriptCurrent: boolean;
   defaultTag: Tag;
   defaultPriority: Priority | '';
   onClose: () => void;
-  onCreated: (id: string) => Promise<void>;
-  onChanged: () => Promise<void>;
+  onCreated: (id: string) => void;
 }) {
   const isNew = !feature;
   const [title, setTitle] = useState(feature?.title ?? '');
-  const [status, setStatus] = useState<Status>(feature?.status ?? 'Feature requests');
-  const [tag, setTag] = useState<Tag | ''>(feature ? feature.tag ?? '' : defaultTag);
-  const [priority, setPriority] = useState<Priority | ''>(feature ? feature.priority ?? '' : defaultPriority);
   const [description, setDescription] = useState(feature?.description ?? '');
-  const [busy, setBusy] = useState<string | null>(null); // which action is running
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  // Only used while creating; an existing request reads these straight from `feature`.
+  const [newStatus, setNewStatus] = useState<Status>('Feature requests');
+  const [newTag, setNewTag] = useState<Tag | ''>(defaultTag);
+  const [newPriority, setNewPriority] = useState<Priority | ''>(defaultPriority);
+  const [busy, setBusy] = useState<'create' | 'delete' | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
 
-  // Pick up fresh values after a refresh, unless you're mid-edit.
+  const status = feature ? feature.status : newStatus;
+  const tag = feature ? feature.tag ?? '' : newTag;
+  const priority = feature ? feature.priority ?? '' : newPriority;
+
+  // Pick up fresh values after a re-read, unless you're mid-edit.
   const textDirty = !isNew && (title !== feature!.title || description !== feature!.description);
   useEffect(() => {
     if (!feature || textDirty) return;
     setTitle(feature.title);
     setDescription(feature.description);
-    setStatus(feature.status);
-    setTag(feature.tag ?? '');
-    setPriority(feature.priority ?? '');
-  }, [feature?.title, feature?.description, feature?.status, feature?.tag, feature?.priority]);
+  }, [feature?.title, feature?.description]);
 
   const dirty = isNew ? !!(title.trim() || description.trim()) : textDirty;
   useUnsavedWarning(dirty);
@@ -317,6 +523,7 @@ function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriorit
   useEffect(() => { if (isNew) titleRef.current?.focus(); }, [isNew]);
 
   function close() {
+    if (busy) return;
     if (dirty && !confirm('Discard your unsaved changes?')) return;
     onClose();
   }
@@ -327,68 +534,57 @@ function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriorit
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  async function run(label: string, fn: () => Promise<void>, success?: string) {
-    setBusy(label);
+  async function create() {
+    if (!title.trim()) return setMessage('Give the feature a title.');
+    setBusy('create');
     setMessage(null);
     try {
-      await fn();
-      if (success) setMessage({ kind: 'ok', text: success });
+      const id = await actions.createFeature({
+        title, status: newStatus, description,
+        ...(scriptCurrent ? { tag: newTag, priority: newPriority } : {}),
+      });
+      onCreated(id);
     } catch (e) {
-      setMessage({ kind: 'error', text: (e as Error).message });
+      setMessage((e as Error).message);
+      setBusy(null);
     }
-    setBusy(null);
   }
 
-  const create = () => run('create', async () => {
-    if (!title.trim()) throw new Error('Give the feature a title.');
-    const { id } = await callRoadmap<{ id: string }>(conn, 'create_feature', { title, status, description, ...(scriptCurrent ? { tag, priority } : {}) });
-    await onCreated(id);
-  });
+  function saveText() {
+    if (!title.trim()) return setMessage('The title can’t be empty.');
+    setMessage(null);
+    actions.updateFeature(feature!.id, { title: title.trim(), description: description.trim() });
+  }
 
-  const saveText = () => run('save', async () => {
-    if (!title.trim()) throw new Error('The title can’t be empty.');
-    await callRoadmap(conn, 'update_feature', { id: feature!.id, title, description });
-    await onChanged();
-  }, 'Saved.');
+  function changeStatus(next: Status) {
+    if (isNew) return setNewStatus(next);
+    if (next !== feature!.status) actions.updateFeature(feature!.id, { status: next });
+  }
 
-  const changeStatus = (next: Status) => {
-    setStatus(next);
-    if (isNew) return;
-    run('status', async () => {
-      await callRoadmap(conn, 'update_feature', { id: feature!.id, status: next });
-      await onChanged();
-    }, `Moved to ${next}.`);
-  };
-
-  const changeTag = (next: Tag) => {
-    if (next === tag) return;
-    setTag(next);
-    if (isNew) return;
-    run('tag', async () => {
-      await callRoadmap(conn, 'update_feature', { id: feature!.id, tag: next });
-      await onChanged();
-    }, `Tagged ${next}.`);
-  };
+  function changeTag(next: Tag) {
+    if (isNew) return setNewTag(next);
+    if (next !== tag) actions.updateFeature(feature!.id, { tag: next });
+  }
 
   // Clicking the selected priority again clears it.
-  const changePriority = (picked: Priority) => {
+  function changePriority(picked: Priority) {
     const next: Priority | '' = picked === priority ? '' : picked;
-    setPriority(next);
-    if (isNew) return;
-    run('priority', async () => {
-      await callRoadmap(conn, 'update_feature', { id: feature!.id, priority: next });
-      await onChanged();
-    }, next ? `Priority set to ${next}.` : 'Priority cleared.');
-  };
+    if (isNew) return setNewPriority(next);
+    actions.updateFeature(feature!.id, { priority: next });
+  }
 
-  const remove = () => {
+  async function remove() {
     if (!confirm(`Delete “${feature!.title}” and its list of people? This removes them from the sheet.`)) return;
-    run('delete', async () => {
-      await callRoadmap(conn, 'delete_feature', { id: feature!.id });
+    setBusy('delete');
+    setMessage(null);
+    try {
+      await actions.deleteFeature(feature!.id);
       onClose();
-      await onChanged();
-    });
-  };
+    } catch (e) {
+      setMessage((e as Error).message);
+      setBusy(null);
+    }
+  }
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
@@ -403,13 +599,15 @@ function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriorit
             maxLength={120}
             aria-label="Title"
           />
-          <button className="btn ghost small icon" onClick={close} aria-label="Close">✕</button>
+          <button className="btn ghost small icon" onClick={close} aria-label="Close" disabled={!!busy}>✕</button>
         </div>
+
+        {!isNew && <div className="panel-sync"><SyncBadge state={sync} /></div>}
 
         <div className="row wrap">
           <label className="field">
             <span>Status</span>
-            <select value={status} onChange={(e) => changeStatus(e.target.value as Status)} disabled={busy === 'status'}>
+            <select value={status} onChange={(e) => changeStatus(e.target.value as Status)}>
               {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </label>
@@ -434,7 +632,6 @@ function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriorit
                     aria-checked={priority === p}
                     className={priority === p ? 'on' : ''}
                     onClick={() => changePriority(p)}
-                    disabled={busy === 'priority'}
                     title={priority === p ? 'Click again to clear' : undefined}
                   >
                     {p}
@@ -455,7 +652,6 @@ function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriorit
                     aria-checked={tag === t}
                     className={tag === t ? 'on' : ''}
                     onClick={() => changeTag(t)}
-                    disabled={busy === 'tag'}
                   >
                     {t}
                   </button>
@@ -481,23 +677,27 @@ function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriorit
         <div className="actions">
           {isNew ? (
             <>
-              <button className="btn primary" onClick={create} disabled={!!busy}>{busy === 'create' ? 'Creating…' : 'Create request'}</button>
-              <button className="btn ghost" onClick={close}>Cancel</button>
+              <button className="btn primary" onClick={create} disabled={!!busy}>
+                {busy === 'create' ? <><Dots />Creating</> : 'Create request'}
+              </button>
+              <button className="btn ghost" onClick={close} disabled={!!busy}>Cancel</button>
             </>
           ) : (
             <>
-              <button className="btn primary" onClick={saveText} disabled={!!busy || !textDirty}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
-              <button className="btn ghost" onClick={() => { setTitle(feature!.title); setDescription(feature!.description); }} disabled={!!busy || !textDirty}>Discard</button>
+              <button className="btn primary" onClick={saveText} disabled={!textDirty}>Save</button>
+              <button className="btn ghost" onClick={() => { setTitle(feature!.title); setDescription(feature!.description); }} disabled={!textDirty}>Discard</button>
             </>
           )}
         </div>
-        {message && <Banner kind={message.kind}>{message.text}</Banner>}
+        {message && <Banner kind="error">{message}</Banner>}
 
-        {!isNew && <People conn={conn} feature={feature!} onChanged={onChanged} />}
+        {!isNew && <People feature={feature!} actions={actions} />}
 
         {!isNew && (
           <div className="actions modal-foot">
-            <button className="btn ghost danger small" onClick={remove} disabled={!!busy}>{busy === 'delete' ? 'Deleting…' : 'Delete request'}</button>
+            <button className="btn ghost danger small" onClick={remove} disabled={!!busy}>
+              {busy === 'delete' ? <><Dots />Deleting</> : 'Delete request'}
+            </button>
           </div>
         )}
       </div>
@@ -505,42 +705,26 @@ function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriorit
   );
 }
 
-function People({ conn, feature, onChanged }: { conn: Connection | null; feature: Feature; onChanged: () => Promise<void> }) {
+function People({ feature, actions }: { feature: Feature; actions: RoadmapActions }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function add(e: React.FormEvent) {
+  function add(e: React.FormEvent) {
     e.preventDefault();
-    const n = name.trim(), em = email.trim();
+    const n = name.trim(), em = email.trim().toLowerCase();
     if (!n && !em) return setError('Add a name or an email.');
     if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return setError('That email looks incomplete.');
-    if (em && feature.people.some((p) => p.email.toLowerCase() === em.toLowerCase())) return setError(`${em} is already on this request.`);
-    setBusy('add');
+    if (em && feature.people.some((p) => p.email.toLowerCase() === em)) return setError(`${em} is already on this request.`);
     setError(null);
-    try {
-      await callRoadmap(conn, 'add_person', { feature_id: feature.id, name: n, email: em });
-      setName('');
-      setEmail('');
-      await onChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-    setBusy(null);
+    actions.addPerson(feature.id, n, em);
+    setName('');
+    setEmail('');
   }
 
-  async function removePerson(id: string, label: string) {
+  function removePerson(id: string, label: string) {
     if (!confirm(`Remove ${label} from this request?`)) return;
-    setBusy(id);
-    setError(null);
-    try {
-      await callRoadmap(conn, 'remove_person', { id });
-      await onChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-    setBusy(null);
+    actions.removePerson(feature.id, id);
   }
 
   return (
@@ -548,7 +732,7 @@ function People({ conn, feature, onChanged }: { conn: Connection | null; feature
       <h2 className="eyebrow">People who asked ({feature.people.length})</h2>
       {feature.people.length === 0 && <p className="small muted">Add the first person who asked for this.</p>}
       {feature.people.map((p) => (
-        <div key={p.id} className="person-row">
+        <div key={p.id} className={`person-row ${p.id.startsWith('tmp-') ? 'is-new' : ''}`}>
           <div className="person-text">
             {p.name ? <span>{p.name}</span> : <span className="muted">No name</span>}
             {p.email ? <span className="muted"> · {p.email}</span> : <span className="faint"> · no email</span>}
@@ -556,10 +740,9 @@ function People({ conn, feature, onChanged }: { conn: Connection | null; feature
           <button
             className="btn ghost small icon"
             onClick={() => removePerson(p.id, p.name || p.email)}
-            disabled={busy === p.id}
             aria-label={`Remove ${p.name || p.email}`}
           >
-            {busy === p.id ? '…' : '✕'}
+            ✕
           </button>
         </div>
       ))}
@@ -567,7 +750,7 @@ function People({ conn, feature, onChanged }: { conn: Connection | null; feature
         <input value={name} onChange={(e) => { setName(e.target.value); setError(null); }} placeholder="Name" maxLength={120} aria-label="Name" />
         <input value={email} onChange={(e) => { setEmail(e.target.value); setError(null); }} placeholder="name@example.com" type="email" maxLength={200} aria-label="Email" />
         <div className="actions">
-          <button className="btn" disabled={busy === 'add'}>{busy === 'add' ? 'Adding…' : 'Add person'}</button>
+          <button className="btn">Add person</button>
         </div>
       </form>
       {error && <p className="error">{error}</p>}

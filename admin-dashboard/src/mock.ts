@@ -188,8 +188,15 @@ function roadmapError(message: string): never {
   throw new Error(message);
 }
 
+// ?mock&slow makes every sheet call take ~2s (like the real Google script).
+// ?mock&failsave makes changes to existing requests fail, to test undo.
+const roadmapParams = new URLSearchParams(location.search);
+
 export async function mockRoadmap(action: string, body: Record<string, unknown>): Promise<unknown> {
-  await wait();
+  await new Promise((r) => setTimeout(r, roadmapParams.has('slow') ? 1600 + Math.random() * 800 : 250));
+  if (roadmapParams.has('failsave') && (action === 'update_feature' || action === 'add_person' || action === 'remove_person')) {
+    roadmapError('The sheet is busy right now.');
+  }
   const now = new Date().toISOString();
   const find = (id: unknown) => roadmap.find((f) => f.id === id) ?? roadmapError('That feature is no longer in the sheet. Refresh the page.');
   switch (action) {
