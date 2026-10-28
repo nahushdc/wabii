@@ -9,30 +9,35 @@
  *   Features: one row per feature request (you can edit these by hand too)
  *   People:   one row per person who asked for a feature
  *
+ * Each request has a status (its lane) and a tag: Product, Marketing or
+ * Company Ops.
+ *
  * Every request must carry the private key that setup() creates, so nobody
  * else can read or change the sheet even if they find the web address.
  * Nothing here sends email.
  */
 
 var STATUSES = ['Feature requests', 'Under review', 'Planned', 'In progress', 'Launched'];
-var FEATURE_HEADERS = ['id', 'title', 'status', 'description', 'created_at', 'updated_at'];
+var TAGS = ['Product', 'Marketing', 'Company Ops'];
+// `tag` is last so sheets set up before tags existed keep their columns in place.
+var FEATURE_HEADERS = ['id', 'title', 'status', 'description', 'created_at', 'updated_at', 'tag'];
+var TAG_COL = 7;
 var PEOPLE_HEADERS = ['id', 'feature_id', 'name', 'email', 'added_at'];
 var MAX = { title: 120, description: 5000, name: 120, email: 200 };
 
 // ---------------------------------------------------------------------------
-// One-time setup: creates both tabs with headers and a status dropdown, and
-// makes the private key. Safe to run again: it keeps existing data and the key.
+// One-time setup: creates both tabs with headers, the status and tag
+// dropdowns, and the private key. Safe to run again: it keeps existing data
+// and the key, and adds any header that's missing (e.g. `tag` on older sheets).
 
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var features = ensureSheet_(ss, 'Features', FEATURE_HEADERS);
   ensureSheet_(ss, 'People', PEOPLE_HEADERS);
 
-  var rule = SpreadsheetApp.newDataValidation()
-    .requireValueInList(STATUSES, true)
-    .setAllowInvalid(false)
-    .build();
-  features.getRange(2, 3, features.getMaxRows() - 1, 1).setDataValidation(rule);
+  var rows = features.getMaxRows() - 1;
+  features.getRange(2, 3, rows, 1).setDataValidation(listRule_(STATUSES));
+  features.getRange(2, TAG_COL, rows, 1).setDataValidation(listRule_(TAGS));
 
   var props = PropertiesService.getScriptProperties();
   var key = props.getProperty('ROADMAP_KEY');
@@ -44,11 +49,22 @@ function setup() {
   return key;
 }
 
+function listRule_(values) {
+  return SpreadsheetApp.newDataValidation().requireValueInList(values, true).setAllowInvalid(false).build();
+}
+
 function ensureSheet_(ss, name, headers) {
   var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
   var first = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
-  if (first.join('') === '') {
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+  // Fill in only the header cells that are blank, so a re-run never
+  // overwrites anything and older sheets just gain the new columns.
+  var changed = false;
+  var next = first.map(function (v, i) {
+    if (String(v).trim() === '') { changed = true; return headers[i]; }
+    return v;
+  });
+  if (changed) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([next]).setFontWeight('bold');
     sheet.setFrozenRows(1);
   }
   return sheet;
@@ -160,6 +176,7 @@ function list_() {
 
   return {
     statuses: STATUSES,
+    tags: TAGS, // tells the dashboard this version of the script saves tags
     features: features
       .filter(function (f) { return f.id && String(f.title).trim(); })
       .map(function (f) {
@@ -170,6 +187,8 @@ function list_() {
           // A hand-typed status that isn't one of the five lands in the first lane.
           status: STATUSES.indexOf(status) >= 0 ? status : STATUSES[0],
           raw_status: status,
+          // Blank (or anything that isn't one of the tags) shows as untagged.
+          tag: TAGS.indexOf(String(f.tag || '').trim()) >= 0 ? String(f.tag).trim() : '',
           description: String(f.description || ''),
           created_at: iso_(f.created_at),
           updated_at: iso_(f.updated_at),
@@ -213,8 +232,9 @@ function write_(body) {
       var title = safe_(body.title, MAX.title, 'Title');
       if (!title) throw userError_('Give the feature a title.');
       var status = STATUSES.indexOf(body.status) >= 0 ? body.status : STATUSES[0];
+      var tag = TAGS.indexOf(body.tag) >= 0 ? body.tag : '';
       var id = newId_();
-      s.features.appendRow([id, title, status, safe_(body.description, MAX.description, 'Description'), now, now]);
+      s.features.appendRow([id, title, status, safe_(body.description, MAX.description, 'Description'), now, now, tag]);
       return { id: id };
     }
 
@@ -232,6 +252,10 @@ function write_(body) {
         next[2] = body.status;
       }
       if (body.description !== undefined) next[3] = safe_(body.description, MAX.description, 'Description');
+      if (body.tag !== undefined) {
+        if (body.tag !== '' && TAGS.indexOf(body.tag) < 0) throw userError_('Unknown tag.');
+        next[6] = body.tag;
+      }
       next[5] = now;
       s.features.getRange(row, 1, 1, FEATURE_HEADERS.length).setValues([next]);
       return { id: body.id };

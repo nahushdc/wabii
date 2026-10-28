@@ -6,18 +6,23 @@ import { MOCK } from './api';
 export const STATUSES = ['Feature requests', 'Under review', 'Planned', 'In progress', 'Launched'] as const;
 export type Status = (typeof STATUSES)[number];
 
+export const TAGS = ['Product', 'Marketing', 'Company Ops'] as const;
+export type Tag = (typeof TAGS)[number];
+
 export type Person = { id: string; name: string; email: string; added_at: string | null };
 export type Feature = {
   id: string;
   title: string;
   status: Status;
   raw_status: string; // what's actually typed in the sheet, if it isn't one of the five
+  tag?: Tag | ''; // '' = untagged; missing = the sheet's script predates tags
   description: string;
   created_at: string | null;
   updated_at: string | null;
   people: Person[];
 };
-export type RoadmapData = { statuses: Status[]; features: Feature[] };
+// `tags` is only sent by scripts new enough to save tags.
+export type RoadmapData = { statuses: Status[]; tags?: Tag[]; features: Feature[] };
 
 export type Connection = { url: string; key: string };
 
@@ -69,9 +74,10 @@ export async function callRoadmap<T>(conn: Connection | null, action: string, pa
       body: JSON.stringify({ key: conn.key.trim(), action, ...payload }),
     });
   } catch {
-    // Also what a wrong-but-valid-looking script URL produces: Google's 404
-    // page carries no CORS headers, so the browser can't tell the two apart.
-    throw new RoadmapError('network', "Couldn't reach your Google Sheet script. Check the web app URL is the current deployment, and that you're online.");
+    // The browser reports every Google-side problem the same way: a sign-in
+    // page (access not "Anyone"), an error page (code saved after deploying)
+    // and a 404 (old URL) all come back without CORS headers. So list them.
+    throw new RoadmapError('network', "Couldn't reach your Google Sheet script. In Apps Script, open Deploy → Manage deployments and check: the type is Web app, Who has access is Anyone, and the latest saved code is deployed (✎ → Version: New version). Also check the URL ends in /exec and you're online.");
   }
 
   let json: { ok?: boolean; data?: T; error?: string; code?: string } | null = null;

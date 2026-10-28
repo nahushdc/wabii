@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MOCK } from './api';
 import {
   callRoadmap, checkScriptUrl, clearConnection, loadConnection, saveConnection,
-  STATUSES, type Connection, type Feature, type RoadmapData, type Status,
+  STATUSES, TAGS, type Connection, type Feature, type RoadmapData, type Status, type Tag,
 } from './roadmap-api';
 import { Banner, formatWhen, useUnsavedWarning } from './ui';
 
@@ -86,12 +86,33 @@ function ConnectForm({ initial, onConnected, onCancel, onDisconnect }: {
 // ---------------------------------------------------------------------------
 
 type Open = { mode: 'new' } | { mode: 'edit'; id: string } | null;
+type Filter = 'All' | Tag;
+const FILTER_KEY = 'wabii.roadmap.filter';
+
+function loadFilter(): Filter {
+  try {
+    const v = localStorage.getItem(FILTER_KEY);
+    return v && (TAGS as readonly string[]).includes(v) ? (v as Tag) : 'All';
+  } catch {
+    return 'All';
+  }
+}
+
+export function TagPill({ tag }: { tag: Tag | '' | undefined }) {
+  if (!tag) return null;
+  return <span className={`tag-pill tag-${tag.replace(/\s+/g, '-').toLowerCase()}`}>{tag}</span>;
+}
 
 function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConnection: () => void }) {
   const [data, setData] = useState<RoadmapData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<Open>(null);
+  const [filter, setFilterState] = useState<Filter>(loadFilter);
+  const setFilter = (f: Filter) => {
+    setFilterState(f);
+    try { localStorage.setItem(FILTER_KEY, f); } catch { /* remembered for this visit only */ }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -106,8 +127,11 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
 
   useEffect(() => { load(); }, [load]);
 
-  const features = data?.features ?? [];
-  const openFeature = open?.mode === 'edit' ? features.find((f) => f.id === open.id) ?? null : null;
+  const allFeatures = data?.features ?? [];
+  const tagsSupported = !!data?.tags;
+  // Untagged requests only show under All, so a filter never hides a mismatch silently.
+  const features = filter === 'All' ? allFeatures : allFeatures.filter((f) => f.tag === filter);
+  const openFeature = open?.mode === 'edit' ? allFeatures.find((f) => f.id === open.id) ?? null : null;
 
   // The feature was deleted in the sheet while its panel was open.
   useEffect(() => {
@@ -136,6 +160,29 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
       )}
       {!data && !error && <p className="muted">Loading the roadmap…</p>}
 
+      {data && !tagsSupported && (
+        <Banner kind="warn">
+          Your sheet’s script is an older version, so tags can’t be saved yet. Update it in Apps Script
+          (steps in <code>admin-dashboard/README.md</code> → “Changing the script later”), then click Refresh.
+        </Banner>
+      )}
+
+      {data && (
+        <div className="row wrap">
+          <div className="seg" role="group" aria-label="Filter by tag">
+            {(['All', ...TAGS] as Filter[]).map((f) => (
+              <button key={f} className={filter === f ? 'on' : ''} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>
+            ))}
+          </div>
+          {filter !== 'All' && (
+            <span className="small muted">
+              {features.length} of {allFeatures.length} requests
+              {allFeatures.some((f) => !f.tag) && ' · untagged ones show under All'}
+            </span>
+          )}
+        </div>
+      )}
+
       {data && (
         <div className="lanes">
           {STATUSES.map((status) => {
@@ -148,6 +195,7 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
                   <button key={f.id} className="feature-card" onClick={() => setOpen({ mode: 'edit', id: f.id })}>
                     <span className="feature-title">{f.title}</span>
                     <span className="feature-meta small muted">
+                      <TagPill tag={f.tag} />
                       {f.people.length} {f.people.length === 1 ? 'person' : 'people'}
                     </span>
                     {f.raw_status && f.raw_status !== f.status && (
@@ -166,6 +214,8 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
           key={open.mode === 'new' ? 'new' : open.id}
           conn={conn}
           feature={openFeature}
+          tagsSupported={tagsSupported}
+          defaultTag={filter === 'All' ? 'Product' : filter}
           onClose={() => setOpen(null)}
           onCreated={async (id) => { await load(); setOpen({ mode: 'edit', id }); }}
           onChanged={load}
@@ -177,9 +227,11 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
 
 // ---------------------------------------------------------------------------
 
-function FeaturePanel({ conn, feature, onClose, onCreated, onChanged }: {
+function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCreated, onChanged }: {
   conn: Connection | null;
   feature: Feature | null; // null = creating a new one
+  tagsSupported: boolean;
+  defaultTag: Tag;
   onClose: () => void;
   onCreated: (id: string) => Promise<void>;
   onChanged: () => Promise<void>;
@@ -187,6 +239,7 @@ function FeaturePanel({ conn, feature, onClose, onCreated, onChanged }: {
   const isNew = !feature;
   const [title, setTitle] = useState(feature?.title ?? '');
   const [status, setStatus] = useState<Status>(feature?.status ?? 'Feature requests');
+  const [tag, setTag] = useState<Tag | ''>(feature ? feature.tag ?? '' : defaultTag);
   const [description, setDescription] = useState(feature?.description ?? '');
   const [busy, setBusy] = useState<string | null>(null); // which action is running
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -199,7 +252,8 @@ function FeaturePanel({ conn, feature, onClose, onCreated, onChanged }: {
     setTitle(feature.title);
     setDescription(feature.description);
     setStatus(feature.status);
-  }, [feature?.title, feature?.description, feature?.status]);
+    setTag(feature.tag ?? '');
+  }, [feature?.title, feature?.description, feature?.status, feature?.tag]);
 
   const dirty = isNew ? !!(title.trim() || description.trim()) : textDirty;
   useUnsavedWarning(dirty);
@@ -231,7 +285,7 @@ function FeaturePanel({ conn, feature, onClose, onCreated, onChanged }: {
 
   const create = () => run('create', async () => {
     if (!title.trim()) throw new Error('Give the feature a title.');
-    const { id } = await callRoadmap<{ id: string }>(conn, 'create_feature', { title, status, description });
+    const { id } = await callRoadmap<{ id: string }>(conn, 'create_feature', { title, status, description, ...(tagsSupported && tag ? { tag } : {}) });
     await onCreated(id);
   });
 
@@ -248,6 +302,16 @@ function FeaturePanel({ conn, feature, onClose, onCreated, onChanged }: {
       await callRoadmap(conn, 'update_feature', { id: feature!.id, status: next });
       await onChanged();
     }, `Moved to ${next}.`);
+  };
+
+  const changeTag = (next: Tag) => {
+    if (next === tag) return;
+    setTag(next);
+    if (isNew) return;
+    run('tag', async () => {
+      await callRoadmap(conn, 'update_feature', { id: feature!.id, tag: next });
+      await onChanged();
+    }, `Tagged ${next}.`);
   };
 
   const remove = () => {
@@ -282,6 +346,26 @@ function FeaturePanel({ conn, feature, onClose, onCreated, onChanged }: {
               {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </label>
+          {tagsSupported && (
+            <div className="field">
+              <span>Tag</span>
+              <div className="seg" role="radiogroup" aria-label="Tag">
+                {TAGS.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    role="radio"
+                    aria-checked={tag === t}
+                    className={tag === t ? 'on' : ''}
+                    onClick={() => changeTag(t)}
+                    disabled={busy === 'tag'}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {!isNew && feature!.updated_at && <span className="small muted push-down">Updated {formatWhen(feature!.updated_at)}</span>}
         </div>
 

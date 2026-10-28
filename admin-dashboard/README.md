@@ -48,6 +48,8 @@ The Roadmap tab reads and writes a Google Sheet through a small Apps Script (`ro
 
 "Anyone" is needed because the browser can't sign in to Google on the script's behalf. The private key is what keeps everyone else out: without it the script answers nothing.
 
-**Editing the sheet by hand** works too. In **Features**, type a title and pick a status from the dropdown; the id fills itself in the next time the tab loads. In **People**, the `feature_id` column must match a feature's id. Click **Refresh** in the tab to see sheet edits.
+**Tags:** each request can be tagged **Product**, **Marketing** or **Company Ops** (the `tag` column, with a dropdown). Untagged requests only show under **All** in the tab's filter.
 
-**Changing the script later:** paste the new code, then **Deploy → Manage deployments → ✎ → Version: New version → Deploy**. The URL stays the same.
+**Editing the sheet by hand** works too. In **Features**, type a title and pick a status (and tag) from the dropdowns; the id fills itself in the next time the tab loads. In **People**, the `feature_id` column must match a feature's id. Click **Refresh** in the tab to see sheet edits.
+
+**Changing the script later:** paste the new code and **Save**, run **setup** once (it only adds missing columns and dropdowns; your data and key stay), then **Deploy → Manage deployments → ✎ → Version: New version → Deploy**. The URL and key stay the same.

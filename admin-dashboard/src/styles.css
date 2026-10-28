@@ -234,3 +234,23 @@ textarea { resize: vertical; }
   .modal-backdrop { padding-top: 16px; }
   .title-input { font-size: 18px; }
 }
+
+/* Roadmap tags */
+:root {
+  --tag-product-bg: #eef0ff; --tag-product-fg: #3730a3;
+  --tag-marketing-bg: #fbeaf0; --tag-marketing-fg: #8a2448;
+  --tag-ops-bg: #e3f4ee; --tag-ops-fg: #0b5a45;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --tag-product-bg: #26244a; --tag-product-fg: #c7c5fb;
+    --tag-marketing-bg: #3a1a26; --tag-marketing-fg: #f4c0d1;
+    --tag-ops-bg: #12302a; --tag-ops-fg: #9fe1cb;
+  }
+}
+.tag-pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; margin-right: 6px; white-space: nowrap; }
+.tag-product { background: var(--tag-product-bg); color: var(--tag-product-fg); }
+.tag-marketing { background: var(--tag-marketing-bg); color: var(--tag-marketing-fg); }
+.tag-company-ops { background: var(--tag-ops-bg); color: var(--tag-ops-fg); }
+.feature-meta { display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; }
+.seg button:disabled { opacity: .5; }
