@@ -189,6 +189,110 @@ function SyncBadge({ state }: { state: SyncState | undefined }) {
   return <span className="sync-badge failed" title={state.message}>Couldn’t save · {state.message}</span>;
 }
 
+// ---------------------------------------------------------------------------
+// Dragging cards between lanes. Pointer events cover mouse, trackpad and touch.
+// A press only becomes a drag after the pointer moves a few pixels (mouse) or
+// is held briefly (touch, so ordinary scrolling still works); otherwise it
+// stays a click and opens the card.
+
+type DragState = { id: string; from: Status; x: number; y: number; dx: number; dy: number; w: number; over: Status | null };
+
+function laneAt(x: number, y: number): Status | null {
+  const el = document.elementFromPoint(x, y)?.closest('[data-lane]');
+  return (el?.getAttribute('data-lane') as Status | null) ?? null;
+}
+
+function useLaneDrag(onDrop: (id: string, to: Status) => void, lanesRef: React.RefObject<HTMLDivElement>) {
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const suppressClick = useRef(false);
+  const onDropRef = useRef(onDrop);
+  onDropRef.current = onDrop;
+  const cleanup = useRef<() => void>(() => {});
+
+  useEffect(() => () => cleanup.current(), []);
+
+  function onPointerDown(e: React.PointerEvent<HTMLElement>, f: Feature) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const press = {
+      x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
+      dx: e.clientX - rect.left, dy: e.clientY - rect.top, w: rect.width,
+      touch: e.pointerType === 'touch', started: false,
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let raf = 0;
+
+    const begin = () => {
+      press.started = true;
+      document.body.classList.add('is-dragging');
+      setDrag({ id: f.id, from: f.status, x: press.x, y: press.y, dx: press.dx, dy: press.dy, w: press.w, over: laneAt(press.x, press.y) });
+      // Scroll the page (and the lane row, when it scrolls sideways) near the edges.
+      const tick = () => {
+        const edge = 60, speed = 14;
+        if (press.y < edge) window.scrollBy(0, -speed);
+        else if (press.y > window.innerHeight - edge) window.scrollBy(0, speed);
+        const row = lanesRef.current;
+        if (row && row.scrollWidth > row.clientWidth) {
+          const r = row.getBoundingClientRect();
+          if (press.x < r.left + edge) row.scrollLeft -= speed;
+          else if (press.x > r.right - edge) row.scrollLeft += speed;
+        }
+        setDrag((d) => (d ? { ...d, over: laneAt(press.x, press.y) } : d));
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+    };
+
+    const finish = (drop: boolean) => {
+      clearTimeout(timer);
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('keydown', key);
+      document.removeEventListener('touchmove', blockScroll);
+      document.body.classList.remove('is-dragging');
+      if (press.started) {
+        // The browser fires a click right after the drop; don't let it open the card.
+        suppressClick.current = true;
+        setTimeout(() => { suppressClick.current = false; }, 0);
+        const to = laneAt(press.x, press.y);
+        if (drop && to && to !== f.status) onDropRef.current(f.id, to);
+      }
+      setDrag(null);
+      cleanup.current = () => {};
+    };
+
+    const move = (ev: PointerEvent) => {
+      press.x = ev.clientX;
+      press.y = ev.clientY;
+      const dist = Math.hypot(ev.clientX - press.x0, ev.clientY - press.y0);
+      if (!press.started) {
+        if (press.touch) { if (dist > 8) finish(false); } // moved before the hold: it's a scroll
+        else if (dist > 5) begin();
+        return;
+      }
+      setDrag((d) => (d ? { ...d, x: press.x, y: press.y, over: laneAt(press.x, press.y) } : d));
+    };
+    const up = () => finish(true);
+    const cancel = () => finish(false);
+    const key = (ev: KeyboardEvent) => { if (ev.key === 'Escape') finish(false); };
+    const blockScroll = (ev: TouchEvent) => { if (press.started) ev.preventDefault(); };
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('keydown', key);
+    if (press.touch) {
+      document.addEventListener('touchmove', blockScroll, { passive: false });
+      timer = setTimeout(begin, 280);
+    }
+    cleanup.current = () => finish(false);
+  }
+
+  return { drag, onPointerDown, suppressClick };
+}
+
 function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConnection: () => void }) {
   const [data, setData] = useState<RoadmapData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -335,6 +439,12 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
     },
   };
 
+  const lanesRef = useRef<HTMLDivElement>(null);
+  const { drag, onPointerDown, suppressClick } = useLaneDrag(
+    (id, to) => actions.updateFeature(id, { status: to }),
+    lanesRef,
+  );
+
   async function manualRefresh() {
     setRefreshing(true);
     await queue.current.catch(() => {}); // let queued saves land first
@@ -355,6 +465,7 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
     prio !== 'Any' && allFeatures.some((f) => !f.priority) && 'ones without a priority show under Any priority',
   ].filter(Boolean).join(' · ');
   const openFeature = open?.mode === 'edit' ? allFeatures.find((f) => f.id === open.id) ?? null : null;
+  const dragged = drag ? allFeatures.find((f) => f.id === drag.id) ?? null : null;
   const busyWithSheet = !data && !error ? true : refreshing || pendingCount > 0;
 
   // The feature was deleted in the sheet while its panel was open.
@@ -434,18 +545,26 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
       )}
 
       {data && (
-        <div className="lanes board-in">
+        <div className="lanes board-in" ref={lanesRef}>
           {STATUSES.map((status) => {
             const items = features.filter((f) => f.status === status).sort(byPriority);
             return (
-              <section key={status} className="lane" aria-label={status}>
+              <section
+                key={status}
+                className={`lane ${drag && drag.over === status && drag.from !== status ? 'drop-over' : ''}`}
+                aria-label={status}
+                data-lane={status}
+              >
                 <h2 className="lane-head"><span>{status}</span><span className="muted">{items.length}</span></h2>
-                {items.length === 0 && <p className="lane-empty small muted">Nothing here yet</p>}
+                {drag && drag.over === status && drag.from !== status && <div className="drop-slot" aria-hidden="true" />}
+                {items.length === 0 && !(drag && drag.over === status) && <p className="lane-empty small muted">Nothing here yet</p>}
                 {items.map((f) => (
                   <button
                     key={f.id}
-                    className={`feature-card ${sync[f.id]?.kind === 'saving' ? 'is-saving' : ''}`}
-                    onClick={() => setOpen({ mode: 'edit', id: f.id })}
+                    className={`feature-card ${sync[f.id]?.kind === 'saving' ? 'is-saving' : ''} ${drag?.id === f.id ? 'is-lifted' : ''}`}
+                    onPointerDown={(e) => onPointerDown(e, f)}
+                    onClick={() => { if (!suppressClick.current) setOpen({ mode: 'edit', id: f.id }); }}
+                    title="Click to open · drag to another lane to change its status"
                   >
                     <span className="feature-title">{f.title}</span>
                     <span className="feature-meta small muted">
@@ -462,6 +581,17 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
               </section>
             );
           })}
+        </div>
+      )}
+
+      {drag && dragged && (
+        <div className="drag-float" style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }} aria-hidden="true">
+          <span className="feature-title">{dragged.title}</span>
+          <span className="feature-meta small muted">
+            <PriorityPill priority={dragged.priority} />
+            <TagPill tag={dragged.tag} />
+            {drag.over && drag.over !== drag.from ? `→ ${drag.over}` : 'Drop on another lane'}
+          </span>
         </div>
       )}
 
