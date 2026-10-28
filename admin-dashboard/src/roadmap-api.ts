@@ -9,6 +9,9 @@ export type Status = (typeof STATUSES)[number];
 export const TAGS = ['Product', 'Marketing', 'Company Ops'] as const;
 export type Tag = (typeof TAGS)[number];
 
+export const PRIORITIES = ['P0', 'P1', 'P2'] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export type Person = { id: string; name: string; email: string; added_at: string | null };
 export type Feature = {
   id: string;
@@ -16,13 +19,14 @@ export type Feature = {
   status: Status;
   raw_status: string; // what's actually typed in the sheet, if it isn't one of the five
   tag?: Tag | ''; // '' = untagged; missing = the sheet's script predates tags
+  priority?: Priority | ''; // '' = none; missing = the script predates priorities
   description: string;
   created_at: string | null;
   updated_at: string | null;
   people: Person[];
 };
-// `tags` is only sent by scripts new enough to save tags.
-export type RoadmapData = { statuses: Status[]; tags?: Tag[]; features: Feature[] };
+// `tags` and `priorities` are only sent by scripts new enough to save them.
+export type RoadmapData = { statuses: Status[]; tags?: Tag[]; priorities?: Priority[]; features: Feature[] };
 
 export type Connection = { url: string; key: string };
 

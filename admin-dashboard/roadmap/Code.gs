@@ -9,8 +9,8 @@
  *   Features: one row per feature request (you can edit these by hand too)
  *   People:   one row per person who asked for a feature
  *
- * Each request has a status (its lane) and a tag: Product, Marketing or
- * Company Ops.
+ * Each request has a status (its lane), a tag (Product, Marketing or
+ * Company Ops) and a priority (P0, P1 or P2).
  *
  * Every request must carry the private key that setup() creates, so nobody
  * else can read or change the sheet even if they find the web address.
@@ -19,16 +19,19 @@
 
 var STATUSES = ['Feature requests', 'Under review', 'Planned', 'In progress', 'Launched'];
 var TAGS = ['Product', 'Marketing', 'Company Ops'];
-// `tag` is last so sheets set up before tags existed keep their columns in place.
-var FEATURE_HEADERS = ['id', 'title', 'status', 'description', 'created_at', 'updated_at', 'tag'];
+var PRIORITIES = ['P0', 'P1', 'P2'];
+// New columns go at the end so sheets set up earlier keep their columns in place.
+var FEATURE_HEADERS = ['id', 'title', 'status', 'description', 'created_at', 'updated_at', 'tag', 'priority'];
 var TAG_COL = 7;
+var PRIORITY_COL = 8;
 var PEOPLE_HEADERS = ['id', 'feature_id', 'name', 'email', 'added_at'];
 var MAX = { title: 120, description: 5000, name: 120, email: 200 };
 
 // ---------------------------------------------------------------------------
-// One-time setup: creates both tabs with headers, the status and tag
-// dropdowns, and the private key. Safe to run again: it keeps existing data
-// and the key, and adds any header that's missing (e.g. `tag` on older sheets).
+// One-time setup: creates both tabs with headers, the status, tag and
+// priority dropdowns, and the private key. Safe to run again: it keeps
+// existing data and the key, and adds any header that's missing (e.g. `tag`
+// or `priority` on older sheets).
 
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -38,6 +41,7 @@ function setup() {
   var rows = features.getMaxRows() - 1;
   features.getRange(2, 3, rows, 1).setDataValidation(listRule_(STATUSES));
   features.getRange(2, TAG_COL, rows, 1).setDataValidation(listRule_(TAGS));
+  features.getRange(2, PRIORITY_COL, rows, 1).setDataValidation(listRule_(PRIORITIES));
 
   var props = PropertiesService.getScriptProperties();
   var key = props.getProperty('ROADMAP_KEY');
@@ -140,6 +144,11 @@ function rows_(sheet, headers) {
   });
 }
 
+function normPriority_(v) {
+  var p = String(v == null ? '' : v).trim().toUpperCase();
+  return PRIORITIES.indexOf(p) >= 0 ? p : '';
+}
+
 function iso_(v) {
   if (v instanceof Date) return v.toISOString();
   return v ? String(v) : null;
@@ -177,6 +186,7 @@ function list_() {
   return {
     statuses: STATUSES,
     tags: TAGS, // tells the dashboard this version of the script saves tags
+    priorities: PRIORITIES, // ...and priorities
     features: features
       .filter(function (f) { return f.id && String(f.title).trim(); })
       .map(function (f) {
@@ -189,6 +199,8 @@ function list_() {
           raw_status: status,
           // Blank (or anything that isn't one of the tags) shows as untagged.
           tag: TAGS.indexOf(String(f.tag || '').trim()) >= 0 ? String(f.tag).trim() : '',
+          // Hand-typed "p0" counts as P0; anything else shows as no priority.
+          priority: normPriority_(f.priority),
           description: String(f.description || ''),
           created_at: iso_(f.created_at),
           updated_at: iso_(f.updated_at),
@@ -233,8 +245,9 @@ function write_(body) {
       if (!title) throw userError_('Give the feature a title.');
       var status = STATUSES.indexOf(body.status) >= 0 ? body.status : STATUSES[0];
       var tag = TAGS.indexOf(body.tag) >= 0 ? body.tag : '';
+      var priority = PRIORITIES.indexOf(body.priority) >= 0 ? body.priority : '';
       var id = newId_();
-      s.features.appendRow([id, title, status, safe_(body.description, MAX.description, 'Description'), now, now, tag]);
+      s.features.appendRow([id, title, status, safe_(body.description, MAX.description, 'Description'), now, now, tag, priority]);
       return { id: id };
     }
 
@@ -255,6 +268,10 @@ function write_(body) {
       if (body.tag !== undefined) {
         if (body.tag !== '' && TAGS.indexOf(body.tag) < 0) throw userError_('Unknown tag.');
         next[6] = body.tag;
+      }
+      if (body.priority !== undefined) {
+        if (body.priority !== '' && PRIORITIES.indexOf(body.priority) < 0) throw userError_('Unknown priority.');
+        next[7] = body.priority;
       }
       next[5] = now;
       s.features.getRange(row, 1, 1, FEATURE_HEADERS.length).setValues([next]);

@@ -257,3 +257,20 @@ textarea { resize: vertical; }
 .warn-text { color: var(--warn); }
 .tag-missing { max-width: 340px; line-height: 1.45; }
 .banner .steps { margin: 6px 0 0; padding-left: 20px; line-height: 1.6; }
+
+/* Roadmap priorities */
+:root {
+  --prio-p0-bg: #fdecec; --prio-p0-fg: #a32d2d;
+  --prio-p1-bg: #fdf3e3; --prio-p1-fg: #854f0b;
+  --prio-p2-bg: #f1efe8; --prio-p2-fg: #5f5e5a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --prio-p0-bg: #3a1717; --prio-p0-fg: #f7c1c1;
+    --prio-p1-bg: #2e2414; --prio-p1-fg: #fac775;
+    --prio-p2-bg: #2c2a26; --prio-p2-fg: #d3d1c7;
+  }
+}
+.prio-p0 { background: var(--prio-p0-bg); color: var(--prio-p0-fg); }
+.prio-p1 { background: var(--prio-p1-bg); color: var(--prio-p1-fg); }
+.prio-p2 { background: var(--prio-p2-bg); color: var(--prio-p2-fg); }

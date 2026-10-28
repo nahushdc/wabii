@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MOCK } from './api';
 import {
   callRoadmap, checkScriptUrl, clearConnection, loadConnection, saveConnection,
-  STATUSES, TAGS, type Connection, type Feature, type RoadmapData, type Status, type Tag,
+  PRIORITIES, STATUSES, TAGS, type Connection, type Feature, type Priority, type RoadmapData, type Status, type Tag,
 } from './roadmap-api';
 import { Banner, formatWhen, useUnsavedWarning } from './ui';
 
@@ -87,7 +87,26 @@ function ConnectForm({ initial, onConnected, onCancel, onDisconnect }: {
 
 type Open = { mode: 'new' } | { mode: 'edit'; id: string } | null;
 type Filter = 'All' | Tag;
+type PriorityFilter = 'Any' | Priority;
 const FILTER_KEY = 'wabii.roadmap.filter';
+const PRIORITY_FILTER_KEY = 'wabii.roadmap.priority';
+const PRIORITY_ORDER: Record<string, number> = { P0: 0, P1: 1, P2: 2, '': 3 };
+
+function loadPriorityFilter(): PriorityFilter {
+  try {
+    const v = localStorage.getItem(PRIORITY_FILTER_KEY);
+    return v && (PRIORITIES as readonly string[]).includes(v) ? (v as Priority) : 'Any';
+  } catch {
+    return 'Any';
+  }
+}
+
+// P0 first, then P1, P2, no priority; within the same priority, most recently updated first.
+function byPriority(a: Feature, b: Feature) {
+  const p = PRIORITY_ORDER[a.priority ?? ''] - PRIORITY_ORDER[b.priority ?? ''];
+  if (p) return p;
+  return String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''));
+}
 
 function loadFilter(): Filter {
   try {
@@ -96,6 +115,11 @@ function loadFilter(): Filter {
   } catch {
     return 'All';
   }
+}
+
+export function PriorityPill({ priority }: { priority: Priority | '' | undefined }) {
+  if (!priority) return null;
+  return <span className={`tag-pill prio-${priority.toLowerCase()}`} title={`Priority ${priority}`}>{priority}</span>;
 }
 
 export function TagPill({ tag }: { tag: Tag | '' | undefined }) {
@@ -113,6 +137,11 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
     setFilterState(f);
     try { localStorage.setItem(FILTER_KEY, f); } catch { /* remembered for this visit only */ }
   };
+  const [prio, setPrioState] = useState<PriorityFilter>(loadPriorityFilter);
+  const setPrio = (p: PriorityFilter) => {
+    setPrioState(p);
+    try { localStorage.setItem(PRIORITY_FILTER_KEY, p); } catch { /* remembered for this visit only */ }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -128,9 +157,18 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
   useEffect(() => { load(); }, [load]);
 
   const allFeatures = data?.features ?? [];
-  const tagsSupported = !!data?.tags;
-  // Untagged requests only show under All, so a filter never hides a mismatch silently.
-  const features = filter === 'All' ? allFeatures : allFeatures.filter((f) => f.tag === filter);
+  // An older sheet script doesn't save tags or priorities; the tab says so.
+  const scriptCurrent = !!data?.tags && !!data?.priorities;
+  // Untagged / unprioritised requests only show under All / Any, and the count
+  // line says so, so a filter never hides them silently.
+  const features = allFeatures
+    .filter((f) => filter === 'All' || f.tag === filter)
+    .filter((f) => prio === 'Any' || f.priority === prio);
+  const filtering = filter !== 'All' || prio !== 'Any';
+  const hiddenNote = [
+    filter !== 'All' && allFeatures.some((f) => !f.tag) && 'untagged ones show under All',
+    prio !== 'Any' && allFeatures.some((f) => !f.priority) && 'ones without a priority show under Any priority',
+  ].filter(Boolean).join(' · ');
   const openFeature = open?.mode === 'edit' ? allFeatures.find((f) => f.id === open.id) ?? null : null;
 
   // The feature was deleted in the sheet while its panel was open.
@@ -160,9 +198,9 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
       )}
       {!data && !error && <p className="muted">Loading the roadmap…</p>}
 
-      {data && !tagsSupported && (
+      {data && !scriptCurrent && (
         <Banner kind="warn">
-          <strong>Your sheet’s script is an older version, so tags can’t be saved yet.</strong>
+          <strong>Your sheet’s script is an older version, so tags and priorities can’t be saved yet.</strong>
           <ol className="steps">
             <li>In your Google Sheet, open <strong>Extensions → Apps Script</strong>.</li>
             <li>Replace all the code with the new <code>Code.gs</code> and press Save.</li>
@@ -180,10 +218,17 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
               <button key={f} className={filter === f ? 'on' : ''} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>
             ))}
           </div>
-          {filter !== 'All' && (
+          <div className="seg" role="group" aria-label="Filter by priority">
+            {(['Any', ...PRIORITIES] as PriorityFilter[]).map((p) => (
+              <button key={p} className={prio === p ? 'on' : ''} aria-pressed={prio === p} onClick={() => setPrio(p)}>
+                {p === 'Any' ? 'Any priority' : p}
+              </button>
+            ))}
+          </div>
+          {filtering && (
             <span className="small muted">
               {features.length} of {allFeatures.length} requests
-              {allFeatures.some((f) => !f.tag) && ' · untagged ones show under All'}
+              {hiddenNote && ` · ${hiddenNote}`}
             </span>
           )}
         </div>
@@ -192,7 +237,7 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
       {data && (
         <div className="lanes">
           {STATUSES.map((status) => {
-            const items = features.filter((f) => f.status === status);
+            const items = features.filter((f) => f.status === status).sort(byPriority);
             return (
               <section key={status} className="lane" aria-label={status}>
                 <h2 className="lane-head"><span>{status}</span><span className="muted">{items.length}</span></h2>
@@ -201,6 +246,7 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
                   <button key={f.id} className="feature-card" onClick={() => setOpen({ mode: 'edit', id: f.id })}>
                     <span className="feature-title">{f.title}</span>
                     <span className="feature-meta small muted">
+                      <PriorityPill priority={f.priority} />
                       <TagPill tag={f.tag} />
                       {f.people.length} {f.people.length === 1 ? 'person' : 'people'}
                     </span>
@@ -220,8 +266,9 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
           key={open.mode === 'new' ? 'new' : open.id}
           conn={conn}
           feature={openFeature}
-          tagsSupported={tagsSupported}
+          scriptCurrent={scriptCurrent}
           defaultTag={filter === 'All' ? 'Product' : filter}
+          defaultPriority={prio === 'Any' ? '' : prio}
           onClose={() => setOpen(null)}
           onCreated={async (id) => { await load(); setOpen({ mode: 'edit', id }); }}
           onChanged={load}
@@ -233,11 +280,12 @@ function Board({ conn, onEditConnection }: { conn: Connection | null; onEditConn
 
 // ---------------------------------------------------------------------------
 
-function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCreated, onChanged }: {
+function FeaturePanel({ conn, feature, scriptCurrent, defaultTag, defaultPriority, onClose, onCreated, onChanged }: {
   conn: Connection | null;
   feature: Feature | null; // null = creating a new one
-  tagsSupported: boolean;
+  scriptCurrent: boolean;
   defaultTag: Tag;
+  defaultPriority: Priority | '';
   onClose: () => void;
   onCreated: (id: string) => Promise<void>;
   onChanged: () => Promise<void>;
@@ -246,6 +294,7 @@ function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCre
   const [title, setTitle] = useState(feature?.title ?? '');
   const [status, setStatus] = useState<Status>(feature?.status ?? 'Feature requests');
   const [tag, setTag] = useState<Tag | ''>(feature ? feature.tag ?? '' : defaultTag);
+  const [priority, setPriority] = useState<Priority | ''>(feature ? feature.priority ?? '' : defaultPriority);
   const [description, setDescription] = useState(feature?.description ?? '');
   const [busy, setBusy] = useState<string | null>(null); // which action is running
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -259,7 +308,8 @@ function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCre
     setDescription(feature.description);
     setStatus(feature.status);
     setTag(feature.tag ?? '');
-  }, [feature?.title, feature?.description, feature?.status, feature?.tag]);
+    setPriority(feature.priority ?? '');
+  }, [feature?.title, feature?.description, feature?.status, feature?.tag, feature?.priority]);
 
   const dirty = isNew ? !!(title.trim() || description.trim()) : textDirty;
   useUnsavedWarning(dirty);
@@ -291,7 +341,7 @@ function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCre
 
   const create = () => run('create', async () => {
     if (!title.trim()) throw new Error('Give the feature a title.');
-    const { id } = await callRoadmap<{ id: string }>(conn, 'create_feature', { title, status, description, ...(tagsSupported && tag ? { tag } : {}) });
+    const { id } = await callRoadmap<{ id: string }>(conn, 'create_feature', { title, status, description, ...(scriptCurrent ? { tag, priority } : {}) });
     await onCreated(id);
   });
 
@@ -318,6 +368,17 @@ function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCre
       await callRoadmap(conn, 'update_feature', { id: feature!.id, tag: next });
       await onChanged();
     }, `Tagged ${next}.`);
+  };
+
+  // Clicking the selected priority again clears it.
+  const changePriority = (picked: Priority) => {
+    const next: Priority | '' = picked === priority ? '' : picked;
+    setPriority(next);
+    if (isNew) return;
+    run('priority', async () => {
+      await callRoadmap(conn, 'update_feature', { id: feature!.id, priority: next });
+      await onChanged();
+    }, next ? `Priority set to ${next}.` : 'Priority cleared.');
   };
 
   const remove = () => {
@@ -352,16 +413,37 @@ function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCre
               {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </label>
-          {!tagsSupported && (
+          {!scriptCurrent && (
             <div className="field">
-              <span>Tag</span>
+              <span>Priority and tag</span>
               <span className="small warn-text tag-missing">
-                Tags turn on once your sheet’s script is updated: paste the new Code.gs, Save, run setup, then
+                These turn on once your sheet’s script is updated: paste the new Code.gs, Save, run setup, then
                 Deploy → Manage deployments → ✎ → New version → Deploy. Then click Refresh.
               </span>
             </div>
           )}
-          {tagsSupported && (
+          {scriptCurrent && (
+            <div className="field">
+              <span>Priority</span>
+              <div className="seg" role="radiogroup" aria-label="Priority">
+                {PRIORITIES.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    role="radio"
+                    aria-checked={priority === p}
+                    className={priority === p ? 'on' : ''}
+                    onClick={() => changePriority(p)}
+                    disabled={busy === 'priority'}
+                    title={priority === p ? 'Click again to clear' : undefined}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {scriptCurrent && (
             <div className="field">
               <span>Tag</span>
               <div className="seg" role="radiogroup" aria-label="Tag">

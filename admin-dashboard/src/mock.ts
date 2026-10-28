@@ -1,7 +1,7 @@
 // Sample data for ?mock mode (local dev only). Lets the screens be built and
 // checked without deployed functions or a signed-in admin.
 import type { NotificationMessage, PromptRow, PromptVersion, Zone } from './api';
-import type { Feature, RoadmapData, Status, Tag } from './roadmap-api';
+import type { Feature, Priority, RoadmapData, Status, Tag } from './roadmap-api';
 
 const prompts: PromptRow[] = [
   {
@@ -166,21 +166,22 @@ export async function mockCall(fn: string, body: Record<string, unknown>): Promi
 
 const ROADMAP_STATUSES: Status[] = ['Feature requests', 'Under review', 'Planned', 'In progress', 'Launched'];
 const ROADMAP_TAGS: Tag[] = ['Product', 'Marketing', 'Company Ops'];
+const ROADMAP_PRIORITIES: Priority[] = ['P0', 'P1', 'P2'];
 let mockId = 100;
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
 const roadmap: Feature[] = [
-  { id: 'f1', title: 'Export entries as PDF', status: 'Feature requests', raw_status: 'Feature requests', tag: 'Product', description: 'Let people download a date range of entries as a PDF, to keep or share with a therapist.', created_at: daysAgo(20), updated_at: daysAgo(2),
+  { id: 'f1', title: 'Export entries as PDF', priority: 'P1', status: 'Feature requests', raw_status: 'Feature requests', tag: 'Product', description: 'Let people download a date range of entries as a PDF, to keep or share with a therapist.', created_at: daysAgo(20), updated_at: daysAgo(2),
     people: [{ id: 'p1', name: 'Priya S.', email: 'priya@example.com', added_at: daysAgo(20) }, { id: 'p2', name: 'Arjun', email: '', added_at: daysAgo(5) }] },
-  { id: 'f2', title: 'Dark mode', status: 'Feature requests', raw_status: 'someday', tag: '', description: '', created_at: daysAgo(15), updated_at: daysAgo(15),
+  { id: 'f2', title: 'Dark mode', priority: 'P2', status: 'Feature requests', raw_status: 'someday', tag: '', description: '', created_at: daysAgo(15), updated_at: daysAgo(15),
     people: [{ id: 'p3', name: '', email: 'dan@example.com', added_at: daysAgo(15) }] },
-  { id: 'f3', title: 'Journal from photos', status: 'Under review', raw_status: 'Under review', tag: 'Product', description: 'Pick a photo and start an entry about it.', created_at: daysAgo(12), updated_at: daysAgo(3), people: [] },
-  { id: 'f4', title: 'Hindi voice journaling', status: 'Planned', raw_status: 'Planned', tag: 'Product', description: 'Speak in Hindi, or mix Hindi and English, and get an accurate transcript.\n\nAsked for most by people in India.', created_at: daysAgo(30), updated_at: daysAgo(1),
+  { id: 'f3', title: 'Journal from photos', priority: '', status: 'Under review', raw_status: 'Under review', tag: 'Product', description: 'Pick a photo and start an entry about it.', created_at: daysAgo(12), updated_at: daysAgo(3), people: [] },
+  { id: 'f4', title: 'Hindi voice journaling', priority: 'P0', status: 'Planned', raw_status: 'Planned', tag: 'Product', description: 'Speak in Hindi, or mix Hindi and English, and get an accurate transcript.\n\nAsked for most by people in India.', created_at: daysAgo(30), updated_at: daysAgo(1),
     people: [{ id: 'p4', name: 'Meera', email: 'meera@example.com', added_at: daysAgo(30) }, { id: 'p5', name: 'Rahul K.', email: 'rahul@example.com', added_at: daysAgo(10) }, { id: 'p6', name: 'Sana', email: '', added_at: daysAgo(4) }] },
-  { id: 'f5', title: 'Proactive reminders', status: 'In progress', raw_status: 'In progress', tag: 'Product', description: 'A follow-up nudge if no entry was written after a reminder.', created_at: daysAgo(40), updated_at: daysAgo(6),
+  { id: 'f5', title: 'Proactive reminders', priority: 'P0', status: 'In progress', raw_status: 'In progress', tag: 'Product', description: 'A follow-up nudge if no entry was written after a reminder.', created_at: daysAgo(40), updated_at: daysAgo(6),
     people: [{ id: 'p7', name: 'Leo', email: 'leo@example.com', added_at: daysAgo(40) }] },
-  { id: 'f6', title: 'Referral invite page', status: 'Planned', raw_status: 'Planned', tag: 'Marketing', description: 'A shareable page with an invite code.', created_at: daysAgo(8), updated_at: daysAgo(8),
+  { id: 'f6', title: 'Referral invite page', priority: 'P1', status: 'Planned', raw_status: 'Planned', tag: 'Marketing', description: 'A shareable page with an invite code.', created_at: daysAgo(8), updated_at: daysAgo(8),
     people: [{ id: 'p8', name: 'Nisha', email: 'nisha@example.com', added_at: daysAgo(8) }] },
-  { id: 'f7', title: 'Bookkeeping setup', status: 'In progress', raw_status: 'In progress', tag: 'Company Ops', description: 'Pick an accountant and move receipts out of email.', created_at: daysAgo(6), updated_at: daysAgo(2), people: [] },
+  { id: 'f7', title: 'Bookkeeping setup', priority: 'P2', status: 'In progress', raw_status: 'In progress', tag: 'Company Ops', description: 'Pick an accountant and move receipts out of email.', created_at: daysAgo(6), updated_at: daysAgo(2), people: [] },
 ];
 
 function roadmapError(message: string): never {
@@ -194,15 +195,16 @@ export async function mockRoadmap(action: string, body: Record<string, unknown>)
   switch (action) {
     case 'list':
       // ?mock&oldscript pretends the sheet's script predates tags.
-      if (new URLSearchParams(location.search).has('oldscript')) return structuredClone({ statuses: ROADMAP_STATUSES, features: roadmap.map(({ tag: _t, ...f }) => f) });
-      return structuredClone({ statuses: ROADMAP_STATUSES, tags: ROADMAP_TAGS, features: roadmap } satisfies RoadmapData);
+      if (new URLSearchParams(location.search).has('oldscript')) return structuredClone({ statuses: ROADMAP_STATUSES, features: roadmap.map(({ tag: _t, priority: _p, ...f }) => f) });
+      return structuredClone({ statuses: ROADMAP_STATUSES, tags: ROADMAP_TAGS, priorities: ROADMAP_PRIORITIES, features: roadmap } satisfies RoadmapData);
     case 'create_feature': {
       const title = String(body.title ?? '').trim();
       if (!title) roadmapError('Give the feature a title.');
       const status = ROADMAP_STATUSES.includes(body.status as Status) ? body.status as Status : 'Feature requests';
       const id = `f${++mockId}`;
       const tag = ROADMAP_TAGS.includes(body.tag as Tag) ? body.tag as Tag : '';
-      roadmap.push({ id, title, status, raw_status: status, tag, description: String(body.description ?? '').trim(), created_at: now, updated_at: now, people: [] });
+      const priority = ROADMAP_PRIORITIES.includes(body.priority as Priority) ? body.priority as Priority : '';
+      roadmap.push({ id, title, status, raw_status: status, tag, priority, description: String(body.description ?? '').trim(), created_at: now, updated_at: now, people: [] });
       return { id };
     }
     case 'update_feature': {
@@ -216,6 +218,10 @@ export async function mockRoadmap(action: string, body: Record<string, unknown>)
       if (body.tag !== undefined) {
         if (body.tag !== '' && !ROADMAP_TAGS.includes(body.tag as Tag)) roadmapError('Unknown tag.');
         f.tag = body.tag as Tag | '';
+      }
+      if (body.priority !== undefined) {
+        if (body.priority !== '' && !ROADMAP_PRIORITIES.includes(body.priority as Priority)) roadmapError('Unknown priority.');
+        f.priority = body.priority as Priority | '';
       }
       f.updated_at = now;
       return { id: f.id };
