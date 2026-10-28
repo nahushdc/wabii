@@ -254,3 +254,5 @@ textarea { resize: vertical; }
 .tag-company-ops { background: var(--tag-ops-bg); color: var(--tag-ops-fg); }
 .feature-meta { display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; }
 .seg button:disabled { opacity: .5; }
+.warn-text { color: var(--warn); }
+.tag-missing { max-width: 340px; line-height: 1.45; }

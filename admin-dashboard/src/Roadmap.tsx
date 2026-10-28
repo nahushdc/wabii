@@ -346,6 +346,15 @@ function FeaturePanel({ conn, feature, tagsSupported, defaultTag, onClose, onCre
               {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </label>
+          {!tagsSupported && (
+            <div className="field">
+              <span>Tag</span>
+              <span className="small warn-text tag-missing">
+                Tags turn on once your sheet’s script is updated: paste the new Code.gs, Save, run setup, then
+                Deploy → Manage deployments → ✎ → New version → Deploy. Then click Refresh.
+              </span>
+            </div>
+          )}
           {tagsSupported && (
             <div className="field">
               <span>Tag</span>
