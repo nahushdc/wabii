@@ -395,6 +395,33 @@ acceptable with clear wording; cost per call, to be measured in the version A
 prototype; and the exact current text of Apple's guidelines on VoIP push, which
 should be read from Apple's own page before building B.
 
+### 12. Face ID unlock (backlog, designed, not built)
+
+Adds Face ID (Touch ID on older iPhones, fingerprint on Android) on top of the
+existing PIN app lock in Profile → App Lock.
+
+- **How it works:** a new "Unlock with Face ID" switch under App Lock, shown only
+  when the phone has Face ID set up, and only once a PIN exists. Opening a locked
+  Wabii asks for Face ID straight away; success unlocks. If it fails or is
+  cancelled, the existing PIN pad shows, with "Try Face ID again".
+- **Decided:** the fallback is the Wabii PIN, not the iPhone passcode, so someone
+  who knows the phone's passcode still can't open the journal. The setting is per
+  phone (stored on the device, not the account), so a new phone starts with it off.
+- **Edge case to handle:** the Face ID prompt briefly takes the app out of focus,
+  and Wabii re-locks whenever it leaves the foreground. That must not cause an
+  endless lock and unlock loop.
+- **Needs a new app build:** the native local-authentication module and the iOS
+  Face ID permission text ("Wabii uses Face ID to unlock your journal."). An
+  over-the-air update can't add these.
+- **Version bump first:** updates follow the app version (`runtimeVersion:
+  appVersion`), so Face ID code shipped over the air would reach 1.0.0 installs
+  that lack the native module and could crash. Ship it as 1.0.1, and have the
+  code hide the option if the module is missing.
+- **Testing:** iOS Simulator (Features → Face ID can fake matching and
+  non-matching faces) for unlock, PIN fallback and the re-lock loop; then a real
+  iPhone.
+- **Open question:** whether to also allow the iPhone passcode as a fallback.
+
 ## Already shipped (context)
 
 - Text / live-voice (Deepgram streaming) / talk-it-through chat entry capture
