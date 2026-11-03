@@ -8,8 +8,8 @@ import { Feather, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '@/constants/colors';
 
 const BAR_COUNT = 30;
-const BAR_WIDTH = 3.5;
-const MIN_BAR = 3.5; // at silence a bar is a round dot
+const BAR_WIDTH = 2.5;
+const MIN_BAR = 2.5; // at silence a bar is a round dot
 const MAX_BAR = 34;
 const SAMPLE_MS = 100; // how often the wave scrolls by one bar
 
