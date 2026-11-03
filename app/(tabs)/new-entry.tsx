@@ -149,7 +149,6 @@ function TextComposer({
           value={content}
           onChangeText={setContent}
           multiline
-          autoFocus
         />
       )}
 

@@ -62,6 +62,10 @@ export function LiveWaveform({ amplitude }: { amplitude: SharedValue<number> }) 
 const BUTTON = 44;
 // The resting mic is a little bigger, and a solid icon rather than an outline.
 const IDLE_BUTTON = 52;
+// When open, the white pill is taller than the single button, so the controls
+// sit comfortably inside its curved ends instead of crowding them.
+const PILL_HEIGHT = 64;
+const PILL_PADDING = 10;
 const buttonShadow = {
   shadowColor: '#1c1917', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.08, shadowRadius: 4, elevation: 2,
 };
@@ -124,20 +128,25 @@ export function VoiceMicControl({
     }
   }, [open, reduceMotion, progress]);
 
-  const pillStyle = useAnimatedStyle(() => ({
-    width: IDLE_BUTTON + (wide - IDLE_BUTTON) * progress.value,
-  }));
+  const pillStyle = useAnimatedStyle(() => {
+    const height = IDLE_BUTTON + (PILL_HEIGHT - IDLE_BUTTON) * progress.value;
+    return {
+      width: IDLE_BUTTON + (wide - IDLE_BUTTON) * progress.value,
+      height,
+      borderRadius: height / 2,
+    };
+  });
   const micStyle = useAnimatedStyle(() => {
     const p = Math.min(1, Math.max(0, progress.value));
     return { opacity: 1 - Math.min(1, p * 1.6), transform: [{ scale: 1 - p * 0.7 }] };
   });
   const cancelStyle = useAnimatedStyle(() => {
     const p = Math.max(0, progress.value);
-    return { opacity: Math.min(1, p * 1.6), transform: [{ translateX: -(half - 32) * p }, { scale: p }] };
+    return { opacity: Math.min(1, p * 1.6), transform: [{ translateX: -(half - PILL_PADDING - (BUTTON - 4) / 2) * p }, { scale: p }] };
   });
   const stopStyle = useAnimatedStyle(() => {
     const p = Math.max(0, progress.value);
-    return { opacity: Math.min(1, p * 1.6), transform: [{ translateX: (half - 34) * p }, { scale: p }] };
+    return { opacity: Math.min(1, p * 1.6), transform: [{ translateX: (half - PILL_PADDING - BUTTON / 2) * p }, { scale: p }] };
   });
   const waveStyle = useAnimatedStyle(() => ({
     opacity: Math.min(1, Math.max(0, (progress.value - 0.35) / 0.65)),
@@ -150,7 +159,7 @@ export function VoiceMicControl({
       <Animated.View
         pointerEvents="none"
         style={[
-          { position: 'absolute', height: IDLE_BUTTON, borderRadius: IDLE_BUTTON / 2, backgroundColor: '#ffffff', ...buttonShadow },
+          { position: 'absolute', backgroundColor: '#ffffff', ...buttonShadow },
           pillStyle,
         ]}
       />
@@ -168,7 +177,7 @@ export function VoiceMicControl({
         </Pressable>
       </Animated.View>
 
-      <Animated.View style={[{ position: 'absolute', width: wide - 136, height: MAX_BAR }, waveStyle]} pointerEvents="none">
+      <Animated.View style={[{ position: 'absolute', width: wide - (PILL_PADDING * 2 + (BUTTON - 4) + BUTTON + 28), height: MAX_BAR }, waveStyle]} pointerEvents="none">
         {waveMounted ? <LiveWaveform amplitude={amplitude} /> : null}
       </Animated.View>
 
