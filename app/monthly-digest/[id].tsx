@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, Pressable, ActivityIndicator, TextInput } from 'react-native';
+import { View, Text, ScrollView, Pressable, ActivityIndicator, TextInput, Keyboard } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { supabase } from '@/lib/supabase';
 import { WarmBackground } from '@/components/warm-background';
 import { DigestInsightsPanel, hasInsights, type DigestInsights } from '@/components/digest-insights';
@@ -28,10 +28,6 @@ const BAND_COLOURS = ['#EFE8FA', '#FDE6DB', '#E3EEDC'];
 function bandColour(index: number) {
   return index % 2 === 0 ? BAND_COLOURS[(index / 2) % BAND_COLOURS.length] : WHITE;
 }
-
-// How far a finger may drift while holding a paragraph before it counts as a scroll.
-const HOLD_SLOP = 14;
-const HOLD_MS = 400;
 
 function formatMonth(dateStr: string) {
   const date = new Date(`${dateStr}T00:00:00`);
@@ -72,38 +68,22 @@ export default function MonthlyDigestScreen() {
   const [feedbackComment, setFeedbackComment] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
   const askRef = useRef<DigestAskHandle>(null);
-  // The paragraph held down for "Ask about this".
-  const [selected, setSelected] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
+  // The words currently highlighted in the reflection, for "Ask about this".
+  const [selection, setSelection] = useState<{ key: string; text: string } | null>(null);
 
-  // Holding a paragraph is read from raw touches. Pressable's own long press
-  // gives up as soon as a real finger drifts a few points, which is nearly always.
-  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdOrigin = useRef<{ x: number; y: number } | null>(null);
-  const holdFired = useRef(false);
-  function cancelHold() {
-    if (holdTimer.current) clearTimeout(holdTimer.current);
-    holdTimer.current = null;
-    holdOrigin.current = null;
+  // Each paragraph is read-only text that can still be selected, which is what
+  // lets the words under the highlighter be read back (Text can't report that).
+  function handleSelection(key: string, plain: string, sel: { start: number; end: number }) {
+    const text = plain.slice(sel.start, sel.end).trim();
+    if (text.length < 2) {
+      // Only clear a selection that belongs to this paragraph, so one paragraph
+      // letting go can't wipe a new selection made in another.
+      setSelection(current => (current?.key === key ? null : current));
+    } else {
+      setSelection({ key, text });
+    }
   }
-  function startHold(key: string, x: number, y: number) {
-    cancelHold();
-    holdFired.current = false;
-    holdOrigin.current = { x, y };
-    holdTimer.current = setTimeout(() => {
-      holdTimer.current = null;
-      holdFired.current = true;
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      setSelected(key);
-    }, HOLD_MS);
-  }
-  function moveHold(x: number, y: number) {
-    const origin = holdOrigin.current;
-    if (origin && Math.hypot(x - origin.x, y - origin.y) > HOLD_SLOP) cancelHold();
-  }
-  function endHold() {
-    cancelHold();
-  }
-  useEffect(() => cancelHold, []);
 
   useEffect(() => {
     async function fetchDigest() {
@@ -220,8 +200,6 @@ export default function MonthlyDigestScreen() {
         {sections.map((section, sectionIndex) => {
           const band = bandColour(firstSectionBand + sectionIndex);
           const tinted = band !== WHITE;
-          // The peach highlight for a held paragraph would vanish on a peach band.
-          const highlight = band === '#FDE6DB' ? '#F6C7AA' : '#FBE3D3';
           const style = sectionStyle(section.title);
           const isPatterns = section.title?.toLowerCase().includes('pattern');
           return (
@@ -235,7 +213,7 @@ export default function MonthlyDigestScreen() {
                     </Text>
                   </View>
                   <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 11, color: '#a8a29e', marginBottom: 18 }}>
-                    Press and hold a paragraph to ask about it
+                    Select any words to ask about them
                   </Text>
                 </>
               )}
@@ -254,40 +232,29 @@ export default function MonthlyDigestScreen() {
                   const body = isBullet ? paragraph.replace(/^[•-]\s*/, '') : paragraph;
                   const leadParagraph = sectionIndex === 0 && paragraphIndex === 0;
                   const paragraphKey = `${sectionIndex}-${paragraphIndex}`;
-                  const isSelected = selected === paragraphKey;
+                  // **bold** spans, the same way BoldText shows them.
+                  const parts = body.split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map(part => {
+                    const bold = part.startsWith('**') && part.endsWith('**');
+                    return { text: bold ? part.slice(2, -2) : part, bold };
+                  });
+                  const plain = parts.map(part => part.text).join('');
                   return (
-                    <Pressable
+                    <View
                       key={`${paragraphIndex}-${body.slice(0, 16)}`}
-                      onPress={() => { if (!holdFired.current) setSelected(null); }} // lifting the finger after a hold is not a tap
-                      onTouchStart={e => startHold(paragraphKey, e.nativeEvent.pageX, e.nativeEvent.pageY)}
-                      onTouchMove={e => moveHold(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-                      onTouchEnd={endHold}
-                      onTouchCancel={cancelHold}
-                      style={{ paddingBottom: 22 }}>
-                      <View style={{
-                        flexDirection: 'row', alignItems: 'flex-start', gap: 11,
-                        marginHorizontal: -8, paddingHorizontal: 8, marginVertical: -5, paddingVertical: 5, borderRadius: 12,
-                        backgroundColor: isSelected ? highlight : 'transparent',
-                      }}>
-                        <View style={{ width: isBullet ? 8 : 7, height: isBullet ? 8 : 7, borderRadius: 4, marginTop: leadParagraph ? 10 : 8, backgroundColor: leadParagraph ? '#6D4CAD' : (isPatterns ? '#6D4CAD' : '#D9C8B6') }} />
-                        <BoldText
-                          text={body}
-                          style={{ flex: 1, fontFamily: leadParagraph ? 'Inter_500Medium' : 'Inter_400Regular', fontSize: leadParagraph ? 19 : 16.5, lineHeight: leadParagraph ? 29 : 27, color: '#292524', letterSpacing: 0.05 }}
-                        />
-                      </View>
-                      {isSelected && (
-                        <Pressable
-                          onPress={() => {
-                            askRef.current?.openWithQuote(body.replace(/\*\*/g, ''));
-                            setSelected(null);
-                          }}
-                          accessibilityLabel="Ask about this paragraph"
-                          style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, backgroundColor: '#292524', borderRadius: 18, paddingHorizontal: 13, paddingVertical: 8 }}>
-                          <Ionicons name="sparkles" size={14} color="#F5A56B" />
-                          <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 13, color: '#ffffff' }}>Ask about this</Text>
-                        </Pressable>
-                      )}
-                    </Pressable>
+                      style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingBottom: 22 }}>
+                      <View style={{ width: isBullet ? 8 : 7, height: isBullet ? 8 : 7, borderRadius: 4, marginTop: leadParagraph ? 10 : 8, backgroundColor: leadParagraph ? '#6D4CAD' : (isPatterns ? '#6D4CAD' : '#D9C8B6') }} />
+                      <TextInput
+                        multiline
+                        editable={false}
+                        scrollEnabled={false}
+                        selectionColor="#E85D2C"
+                        onSelectionChange={e => handleSelection(paragraphKey, plain, e.nativeEvent.selection)}
+                        style={{ flex: 1, padding: 0, margin: 0, fontFamily: leadParagraph ? 'Inter_500Medium' : 'Inter_400Regular', fontSize: leadParagraph ? 19 : 16.5, lineHeight: leadParagraph ? 29 : 27, color: '#292524', letterSpacing: 0.05 }}>
+                        {parts.map((part, i) => (
+                          <Text key={i} style={part.bold ? { fontFamily: 'Inter_700Bold' } : undefined}>{part.text}</Text>
+                        ))}
+                      </TextInput>
+                    </View>
                   );
                 })}
             </View>
@@ -386,6 +353,21 @@ export default function MonthlyDigestScreen() {
         <View style={{ backgroundColor: WHITE, height: 110 }} />
       </ScrollView>
 
+      {selection && (
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 22, alignItems: 'center' }}>
+          <Pressable
+            onPress={() => {
+              askRef.current?.openWithQuote(selection.text);
+              Keyboard.dismiss();
+              setSelection(null);
+            }}
+            accessibilityLabel="Ask about the selected words"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: '#292524', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 }}>
+            <Ionicons name="sparkles" size={15} color="#F5A56B" />
+            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#ffffff' }}>Ask about this</Text>
+          </Pressable>
+        </View>
+      )}
       <DigestAsk ref={askRef} digestId={digest.id} />
     </WarmBackground>
   );

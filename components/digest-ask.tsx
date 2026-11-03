@@ -10,9 +10,8 @@ import { BoldText } from '@/components/bold-text';
 import { askAboutDigest, type AskTurn } from '@/lib/digest-ask';
 import { trackReflectionQuestion } from '@/lib/analytics';
 
-// The same orange as the active tab, on the same white with a faint border and soft shadow.
+// The same orange as the active tab. Solid, so it stands out against every band colour.
 const ORANGE = '#E85D2C';
-const EDGE_LINE = 'rgba(28, 25, 23, 0.05)';
 const ICON_SIZE = 46;
 const EDGE = 14;
 // How far the page has to scroll before an empty box tucks itself away.
@@ -160,7 +159,8 @@ export const DigestAsk = forwardRef<DigestAskHandle, { digestId: string; reflect
 
     const barStyle = useAnimatedStyle(() => ({
       width: interpolate(progress.value, [0, 1], [ICON_SIZE, barWidth]),
-      borderColor: interpolateColor(progress.value, [0, 0.5], [EDGE_LINE, '#D9C8B6']),
+      backgroundColor: interpolateColor(progress.value, [0, 0.5], [ORANGE, '#FFFFFF']),
+      borderColor: interpolateColor(progress.value, [0, 0.5], ['rgba(232, 93, 44, 0)', '#D9C8B6']),
     }));
     const iconStyle = useAnimatedStyle(() => ({
       opacity: interpolate(progress.value, [0, 0.4], [1, 0], 'clamp'),
@@ -235,7 +235,7 @@ export const DigestAsk = forwardRef<DigestAskHandle, { digestId: string; reflect
 
           <Animated.View style={[{
             minHeight: ICON_SIZE, borderRadius: ICON_SIZE / 2, borderWidth: 1, backgroundColor: '#ffffff',
-            shadowColor: '#1c1917', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.12, shadowRadius: 16, elevation: 8,
+            shadowColor: '#1c1917', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 12, elevation: 9,
           }, barStyle]}>
             <View style={{ borderRadius: ICON_SIZE / 2, overflow: 'hidden', minHeight: ICON_SIZE - 2 }}>
             {shown && (
@@ -296,7 +296,7 @@ export const DigestAsk = forwardRef<DigestAskHandle, { digestId: string; reflect
                   accessibilityRole="button"
                   accessibilityLabel="Ask about this reflection"
                   style={{ width: ICON_SIZE, height: ICON_SIZE, alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="sparkles" size={22} color={ORANGE} />
+                  <Ionicons name="sparkles" size={22} color="#ffffff" />
                 </Pressable>
               </Animated.View>
             )}
