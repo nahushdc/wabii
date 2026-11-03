@@ -45,7 +45,15 @@ function topPattern(insights: DigestInsights): PatternEntry | null {
   return candidates[0] ?? null;
 }
 
-export function DigestInsightsPanel({ insights }: { insights: DigestInsights | null | undefined }) {
+// Whether there is anything to show, so a page can decide to give it a band.
+export function hasInsights(insights: DigestInsights | null | undefined): boolean {
+  if (!insights) return false;
+  return insights.moods.length + insights.new_patterns.length + insights.repeating_patterns.length + insights.attention_patterns.length > 0;
+}
+
+// `flat` drops the card (background, corners, shadow) so the panel can sit
+// directly on a coloured band.
+export function DigestInsightsPanel({ insights, flat }: { insights: DigestInsights | null | undefined; flat?: boolean }) {
   if (!insights) return null;
   const newPatternEntries: PatternEntry[] = insights.new_patterns.map(pattern => ({ pattern, count: 1 }));
   const hasAnything = insights.moods.length || newPatternEntries.length || insights.repeating_patterns.length || insights.attention_patterns.length;
@@ -54,14 +62,14 @@ export function DigestInsightsPanel({ insights }: { insights: DigestInsights | n
   const cta = topPattern(insights);
 
   return (
-    <View style={{
+    <View style={flat ? undefined : {
       backgroundColor: '#ffffff', borderRadius: 20, padding: 18, marginBottom: 24,
       shadowColor: '#1c1917', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2,
     }}>
       {insights.moods.length > 0 && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: newPatternEntries.length || insights.repeating_patterns.length || insights.attention_patterns.length ? 18 : 0 }}>
           {insights.moods.map((mood, i) => (
-            <View key={i} style={{ backgroundColor: '#F6F1FB', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 }}>
+            <View key={i} style={{ backgroundColor: flat ? '#ffffff' : '#F6F1FB', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 }}>
               <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#6D4CAD' }}>{mood}</Text>
             </View>
           ))}
@@ -80,10 +88,10 @@ export function DigestInsightsPanel({ insights }: { insights: DigestInsights | n
           {({ pressed }) => (
             <View style={{
               flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-              backgroundColor: pressed ? '#f5f0eb' : '#f7f4ef', borderRadius: 14, paddingVertical: 13, marginTop: 4,
+              backgroundColor: flat ? (pressed ? '#f7f4ef' : '#ffffff') : (pressed ? '#f5f0eb' : '#f7f4ef'), borderRadius: 14, paddingVertical: 13, paddingHorizontal: 14, marginTop: 4,
             }}>
               <Feather name="compass" size={14} color="#78716c" style={{ marginRight: 8 }} />
-              <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#44403c' }}>
+              <Text style={{ flex: 1, textAlign: 'center', fontFamily: 'Inter_600SemiBold', fontSize: 13, lineHeight: 18, color: '#44403c' }}>
                 Deep dive into "{cta.pattern}"
               </Text>
             </View>

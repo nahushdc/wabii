@@ -5,7 +5,7 @@ import { Feather, Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '@/lib/supabase';
 import { WarmBackground } from '@/components/warm-background';
-import { DigestInsightsPanel, type DigestInsights } from '@/components/digest-insights';
+import { DigestInsightsPanel, hasInsights, type DigestInsights } from '@/components/digest-insights';
 import { BoldText } from '@/components/bold-text';
 import { DigestAsk, type DigestAskHandle } from '@/components/digest-ask';
 import { posthog } from '@/lib/posthog';
@@ -20,6 +20,14 @@ type MonthlyDigest = {
   feedback_comment: string | null;
   insights: DigestInsights | null;
 };
+
+// Full-width bands alternate a colour and white down the page: lavender,
+// peach and sage take turns on the coloured ones.
+const WHITE = '#ffffff';
+const BAND_COLOURS = ['#EFE8FA', '#FDE6DB', '#E3EEDC'];
+function bandColour(index: number) {
+  return index % 2 === 0 ? BAND_COLOURS[(index / 2) % BAND_COLOURS.length] : WHITE;
+}
 
 // How far a finger may drift while holding a paragraph before it counts as a scroll.
 const HOLD_SLOP = 14;
@@ -169,9 +177,13 @@ export default function MonthlyDigestScreen() {
   }
 
   const sections = parseReflectionSections(digest.content);
+  const showInsights = hasInsights(digest.insights);
+  const firstSectionBand = showInsights ? 1 : 0;
+  const feedbackBand = firstSectionBand + sections.length;
+  const feedbackBg = bandColour(feedbackBand);
 
   return (
-    <WarmBackground>
+    <WarmBackground style={{ backgroundColor: WHITE }}>
       {/* Header */}
       <View style={{ paddingHorizontal: 24, paddingTop: 60, paddingBottom: 14 }}>
         <Pressable onPress={() => router.back()} style={{ alignSelf: 'flex-start', padding: 5, marginBottom: 17 }}>
@@ -199,34 +211,44 @@ export default function MonthlyDigestScreen() {
         onScroll={e => askRef.current?.onScroll(e.nativeEvent.contentOffset.y)}
         onScrollBeginDrag={() => askRef.current?.onDragState(true)}
         onScrollEndDrag={() => askRef.current?.onDragState(false)}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 120 }}>
-        <DigestInsightsPanel insights={digest.insights} />
-        <View style={{ backgroundColor: '#FFFCF8', borderRadius: 24, paddingHorizontal: 20, paddingTop: 21, paddingBottom: 8, borderWidth: 1, borderColor: '#E8E0D7' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 19 }}>
-            <Feather name="coffee" size={14} color="#B07A37" />
-            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 12, color: '#8a7a6f' }}>
-              Take your time with this one
-            </Text>
+        contentContainerStyle={{ paddingTop: 8 }}>
+        {showInsights && (
+          <View style={{ backgroundColor: bandColour(0), paddingHorizontal: 20, paddingTop: 22, paddingBottom: 24 }}>
+            <DigestInsightsPanel insights={digest.insights} flat />
           </View>
-          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 11, color: '#a8a29e', marginTop: -12, marginBottom: 16 }}>
-            Press and hold a paragraph to ask about it
-          </Text>
-          {sections.map((section, sectionIndex) => {
-            const style = sectionStyle(section.title);
-            const isPatterns = section.title?.toLowerCase().includes('pattern');
-            return (
-              <View key={`${sectionIndex}-${section.title ?? 'reflection'}`}>
-                {sectionIndex > 0 && <View style={{ height: 1, backgroundColor: '#EEE7DE', marginBottom: 22 }} />}
-                {section.title && (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 13 }}>
-                    <View style={{ width: 27, height: 27, borderRadius: 14, backgroundColor: style.background, alignItems: 'center', justifyContent: 'center' }}>
-                      <Feather name={style.icon} size={13} color={style.color} />
-                    </View>
-                    <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 12, color: style.color, letterSpacing: 0.2 }}>
-                      {section.title}
+        )}
+        {sections.map((section, sectionIndex) => {
+          const band = bandColour(firstSectionBand + sectionIndex);
+          const tinted = band !== WHITE;
+          // The peach highlight for a held paragraph would vanish on a peach band.
+          const highlight = band === '#FDE6DB' ? '#F6C7AA' : '#FBE3D3';
+          const style = sectionStyle(section.title);
+          const isPatterns = section.title?.toLowerCase().includes('pattern');
+          return (
+            <View key={`${sectionIndex}-${section.title ?? 'reflection'}`} style={{ backgroundColor: band, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 0 }}>
+              {sectionIndex === 0 && (
+                <>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 4 }}>
+                    <Feather name="coffee" size={14} color="#B07A37" />
+                    <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 12, color: '#8a7a6f' }}>
+                      Take your time with this one
                     </Text>
                   </View>
-                )}
+                  <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 11, color: '#a8a29e', marginBottom: 18 }}>
+                    Press and hold a paragraph to ask about it
+                  </Text>
+                </>
+              )}
+              {section.title && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 13 }}>
+                  <View style={{ width: 27, height: 27, borderRadius: 14, backgroundColor: tinted ? '#ffffff' : style.background, alignItems: 'center', justifyContent: 'center' }}>
+                    <Feather name={style.icon} size={13} color={style.color} />
+                  </View>
+                  <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 12, color: style.color, letterSpacing: 0.2 }}>
+                    {section.title}
+                  </Text>
+                </View>
+              )}
                 {section.paragraphs.map((paragraph, paragraphIndex) => {
                   const isBullet = paragraph.startsWith('•') || paragraph.startsWith('- ');
                   const body = isBullet ? paragraph.replace(/^[•-]\s*/, '') : paragraph;
@@ -245,7 +267,7 @@ export default function MonthlyDigestScreen() {
                       <View style={{
                         flexDirection: 'row', alignItems: 'flex-start', gap: 11,
                         marginHorizontal: -8, paddingHorizontal: 8, marginVertical: -5, paddingVertical: 5, borderRadius: 12,
-                        backgroundColor: isSelected ? '#FBE3D3' : 'transparent',
+                        backgroundColor: isSelected ? highlight : 'transparent',
                       }}>
                         <View style={{ width: isBullet ? 8 : 7, height: isBullet ? 8 : 7, borderRadius: 4, marginTop: leadParagraph ? 10 : 8, backgroundColor: leadParagraph ? '#6D4CAD' : (isPatterns ? '#6D4CAD' : '#D9C8B6') }} />
                         <BoldText
@@ -268,19 +290,19 @@ export default function MonthlyDigestScreen() {
                     </Pressable>
                   );
                 })}
-              </View>
-            );
-          })}
-          <View style={{ height: 1, backgroundColor: '#EEE7DE', marginBottom: 16 }} />
-          <View style={{ alignItems: 'center', paddingBottom: 12 }}>
+            </View>
+          );
+        })}
+
+        <View style={{ backgroundColor: feedbackBg, paddingHorizontal: 20, paddingTop: 26, paddingBottom: 26 }}>
+          <View style={{ alignItems: 'center', paddingBottom: 18 }}>
             <Text style={{ fontSize: 17 }}>✦</Text>
             <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#8a7a6f', marginTop: 5 }}>
               Keep what resonates. Leave the rest.
             </Text>
           </View>
-        </View>
         {/* Rating */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, marginHorizontal: 4, marginTop: 24, marginBottom: 13 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, marginBottom: 13 }}>
           <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#8a7a6f' }}>Did this feel true to your month?</Text>
           <Pressable
             onPress={() => handleRating('up')}
@@ -291,7 +313,7 @@ export default function MonthlyDigestScreen() {
               borderRadius: 18,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: rating === 'up' ? '#dcfce7' : '#f3f4f6',
+              backgroundColor: rating === 'up' ? '#dcfce7' : '#ffffff',
               borderWidth: 1.5,
               borderColor: rating === 'up' ? '#22c55e' : 'transparent',
             }}>
@@ -306,7 +328,7 @@ export default function MonthlyDigestScreen() {
               borderRadius: 18,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: rating === 'down' ? '#fee2e2' : '#f3f4f6',
+              backgroundColor: rating === 'down' ? '#fee2e2' : '#ffffff',
               borderWidth: 1.5,
               borderColor: rating === 'down' ? '#ef4444' : 'transparent',
             }}>
@@ -317,7 +339,7 @@ export default function MonthlyDigestScreen() {
         {/* Downvote feedback */}
         {showFeedbackBox && !feedbackSent && (
           <View style={{
-            marginHorizontal: 4, marginBottom: 12, backgroundColor: '#ffffff', borderRadius: 14, padding: 14,
+            marginBottom: 12, backgroundColor: '#ffffff', borderRadius: 14, padding: 14,
             shadowColor: '#1c1917', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
           }}>
             <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#1c1917', marginBottom: 8 }}>
@@ -354,12 +376,14 @@ export default function MonthlyDigestScreen() {
         )}
 
         {feedbackSent && (
-          <View style={{ marginBottom: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
             <Feather name="check-circle" size={13} color="#3F7A3F" />
             <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#3F7A3F' }}>Thanks — that helps.</Text>
           </View>
         )}
-
+        </View>
+        {/* Clear space under the last band so the ask button never covers it. */}
+        <View style={{ backgroundColor: WHITE, height: 110 }} />
       </ScrollView>
 
       <DigestAsk ref={askRef} digestId={digest.id} />
