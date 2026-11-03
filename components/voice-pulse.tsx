@@ -8,9 +8,9 @@ import { Feather, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '@/constants/colors';
 
 const BAR_COUNT = 30;
-const BAR_WIDTH = 2.5;
-const MIN_BAR = 2.5; // at silence a bar is a round dot
-const MAX_BAR = 34;
+const BAR_WIDTH = 2;
+const MIN_BAR = 2; // at silence a bar is a round dot
+const MAX_BAR = 27; // 20% shorter than before (was 34)
 const SAMPLE_MS = 100; // how often the wave scrolls by one bar
 
 function WaveBar({ index, history, live }: { index: number; history: SharedValue<number[]>; live?: SharedValue<number> }) {
