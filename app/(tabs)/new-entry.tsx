@@ -178,7 +178,6 @@ function TextComposer({
               onStart={dictation.start}
               onStop={dictation.stop}
               onCancel={dictation.cancel}
-              dimmed={dictation.offline}
             />
           </>
         )}

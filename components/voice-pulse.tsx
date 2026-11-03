@@ -72,7 +72,6 @@ export function VoiceMicControl({
   onStart,
   onStop,
   onCancel,
-  dimmed,
 }: {
   isRecording: boolean;
   connecting: boolean;
@@ -80,8 +79,6 @@ export function VoiceMicControl({
   onStart: () => void;
   onStop: () => void;
   onCancel: () => void;
-  // Offline: still tappable (the tap explains why), but looks unavailable.
-  dimmed?: boolean;
 }) {
   if (isRecording) {
     return (
@@ -124,11 +121,11 @@ export function VoiceMicControl({
       accessibilityLabel="Dictate with your voice"
       style={{
         width: BUTTON, height: BUTTON, borderRadius: BUTTON / 2,
-        backgroundColor: dimmed ? '#ede8e0' : '#ffffff', alignItems: 'center', justifyContent: 'center', ...(dimmed ? {} : buttonShadow),
+        backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', ...buttonShadow,
       }}>
       {connecting
         ? <ActivityIndicator color="#a8a29e" size="small" />
-        : <Feather name="mic" size={19} color={dimmed ? '#c4b9b0' : COLORS.primary} />}
+        : <Feather name="mic" size={19} color={COLORS.primary} />}
     </Pressable>
   );
 }
