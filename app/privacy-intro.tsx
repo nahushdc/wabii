@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { View, Text, Pressable, ScrollView, Linking } from 'react-native';
+import { posthog } from '@/lib/posthog';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -34,6 +36,9 @@ const PROMISES: { icon: keyof typeof Ionicons.glyphMap; title: string; body: str
 export default function PrivacyIntroScreen() {
   const { from } = useLocalSearchParams<{ from?: string }>();
   const fromProfile = from === 'profile';
+  useEffect(() => {
+    if (!fromProfile) posthog?.capture('privacy_intro_viewed');
+  }, []);
 
   async function done() {
     if (fromProfile) {

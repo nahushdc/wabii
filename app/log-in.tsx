@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View, Text, TextInput, Pressable, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { Link, router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -13,6 +13,7 @@ import { posthogLogs } from '@/lib/posthog-logs';
 WebBrowser.maybeCompleteAuthSession();
 
 export default function LogInScreen() {
+  useEffect(() => { posthog?.capture('log_in_viewed'); }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);

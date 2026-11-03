@@ -93,10 +93,15 @@ export default function OnboardingScreen() {
   const isInsightStep = step === 'insight';
   const [timeAnswer, setTimeAnswer] = useState<TimeAnswer | null>(null);
 
-  // Funnel: one event per step shown, so drop-off is visible step by step.
+  // Funnel names: no step parameter is the welcome screen; step=welcome is the
+  // final reminders screen (reached from the insight screen).
+  const funnelStep = !step ? 'welcome' : step === 'welcome' ? 'reminders' : step;
   useEffect(() => {
-    posthog?.capture('onboarding_step_viewed', { step: step ?? 'intro' });
-  }, [step]);
+    posthog?.capture('onboarding_step_viewed', { step: funnelStep });
+    if (funnelStep === 'insight') posthog?.capture('onboarding_insight_viewed');
+  }, [funnelStep]);
+  const reasonUsedVoiceRef = useRef(false);
+  const reasonStarterCountRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [finishingAction, setFinishingAction] = useState<'enable' | 'skip' | null>(null);
   const [name, setName] = useState('');
@@ -118,13 +123,15 @@ export default function OnboardingScreen() {
     const trimmed = name.trim();
     if (trimmed) {
       setLoading(true);
-      await supabase.auth.updateUser({ data: { full_name: trimmed } });
+      const { error: nameErr } = await supabase.auth.updateUser({ data: { full_name: trimmed } });
       setLoading(false);
+      posthog?.capture('onboarding_name_saved', { has_name: true, saved: !nameErr });
     }
     router.replace('/onboarding?step=reasons');
   }
 
   function insertReasonStarter(phrase: string) {
+    reasonStarterCountRef.current += 1;
     setReasonText(prev => {
       const trimmed = prev.trim();
       if (!trimmed) return phrase;
@@ -134,6 +141,7 @@ export default function OnboardingScreen() {
   }
 
   async function startReasonMic() {
+    reasonUsedVoiceRef.current = true;
     dictationBaseRef.current = reasonText;
     await startReasonDictation();
   }
@@ -142,13 +150,22 @@ export default function OnboardingScreen() {
     const text = reasonText.trim();
     if (text) {
       setReasonsSaving(true);
+      let saved = false;
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         // email is required if this upsert ever has to INSERT (no row yet for
         // this id) — a bare {id, signup_reason} payload can't satisfy that.
-        await supabase.from('users').upsert({ id: user.id, email: user.email, signup_reason: text });
+        const { error: reasonErr } = await supabase.from('users').upsert({ id: user.id, email: user.email, signup_reason: text });
+        saved = !reasonErr;
       }
       setReasonsSaving(false);
+      // Only how they answered is recorded, never the words.
+      posthog?.capture('onboarding_reasons_saved', {
+        input_method: reasonUsedVoiceRef.current ? 'voice' : reasonStarterCountRef.current > 0 ? 'starter' : 'typed',
+        starter_count: reasonStarterCountRef.current,
+        character_count: text.length,
+        saved,
+      });
     }
     router.replace('/onboarding?step=time');
   }
@@ -169,6 +186,14 @@ export default function OnboardingScreen() {
   async function finish(withReminders: boolean, withPermission: boolean, action: 'enable' | 'skip') {
     setLoading(true);
     setFinishingAction(action);
+    let savedOk = false;
+    const reminderCount = withReminders ? selectedReminders.size : 0;
+    posthog?.capture('onboarding_reminders_set', {
+      enabled: withReminders && reminderCount > 0,
+      reminder_count: reminderCount,
+      // Asked for here; whether the person allowed it is not checked at this point.
+      notification_permission: withPermission ? 'requested' : 'not_requested',
+    });
 
     const save = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -192,6 +217,7 @@ export default function OnboardingScreen() {
       // this id) — a bare {id, onboarding_complete} payload can't satisfy that.
       const { error: upsertErr } = await supabase.from('users').upsert({ id: user.id, email: user.email, onboarding_complete: true });
       if (upsertErr) console.warn('Failed to persist onboarding_complete:', upsertErr.message);
+      else savedOk = true;
       // Push permission involves a native prompt the user may not respond to
       // right away — don't block finishing onboarding on it.
       if (withPermission) registerForPushNotifications(user.id);
@@ -208,6 +234,7 @@ export default function OnboardingScreen() {
       setLoading(false);
       setFinishingAction(null);
       posthog?.capture('onboarding_completed', {
+        saved: savedOk,
         reminders_enabled: withReminders,
         reminder_count: withReminders ? selectedReminders.size : 0,
       });
@@ -268,7 +295,7 @@ export default function OnboardingScreen() {
             ))}
           </View>
 
-          <WelcomeCTA onPress={() => router.push('/onboarding?step=name')} label="Come on in" />
+          <WelcomeCTA onPress={() => { posthog?.capture('onboarding_welcome_continued'); router.push('/onboarding?step=name'); }} label="Come on in" />
         </View>
       </WarmBackground>
     );
@@ -314,7 +341,7 @@ export default function OnboardingScreen() {
               ? <ActivityIndicator color="white" />
               : <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#ffffff' }}>Continue</Text>}
           </Pressable>
-          <Pressable onPress={() => router.replace('/onboarding?step=reasons')} disabled={loading}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_skipped', { step: 'name' }); router.replace('/onboarding?step=reasons'); }} disabled={loading}>
             <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 14, color: '#a8a29e' }}>Skip for now</Text>
           </Pressable>
         </View>
@@ -402,7 +429,7 @@ export default function OnboardingScreen() {
               ? <ActivityIndicator color="white" />
               : <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#ffffff' }}>Continue</Text>}
           </Pressable>
-          <Pressable onPress={() => router.replace('/onboarding?step=time')} disabled={reasonsSaving} style={{ alignSelf: 'center' }}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_skipped', { step: 'reasons' }); router.replace('/onboarding?step=time'); }} disabled={reasonsSaving} style={{ alignSelf: 'center' }}>
             <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 14, color: '#a8a29e' }}>Skip for now</Text>
           </Pressable>
         </View>
@@ -415,7 +442,7 @@ export default function OnboardingScreen() {
     return (
       <WarmBackground>
         <View style={{ flex: 1, paddingHorizontal: 28, paddingTop: 64, paddingBottom: 40 }}>
-          <Pressable onPress={() => router.replace('/onboarding?step=reasons')} hitSlop={10} style={{ alignSelf: 'flex-start', padding: 4 }}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_back', { from_step: 'time' }); router.replace('/onboarding?step=reasons'); }} hitSlop={10} style={{ alignSelf: 'flex-start', padding: 4 }}>
             <Feather name="arrow-left" size={22} color="#374151" />
           </Pressable>
           <View style={{ flex: 1, justifyContent: 'center' }}>
@@ -444,7 +471,7 @@ export default function OnboardingScreen() {
             })}
           </View>
           <Pressable
-            onPress={() => router.replace('/onboarding?step=insight')}
+            onPress={() => { posthog?.capture('onboarding_time_selected', { time_answer: timeAnswer }); router.replace('/onboarding?step=insight'); }}
             disabled={!timeAnswer}
             style={{
               backgroundColor: timeAnswer ? COLORS.primary : '#e7e5e4',
@@ -462,7 +489,7 @@ export default function OnboardingScreen() {
     return (
       <WarmBackground>
         <View style={{ flex: 1, paddingHorizontal: 28, paddingTop: 64, paddingBottom: 40 }}>
-          <Pressable onPress={() => router.replace('/onboarding?step=time')} hitSlop={10} style={{ alignSelf: 'flex-start', padding: 4 }}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_back', { from_step: 'insight' }); router.replace('/onboarding?step=time'); }} hitSlop={10} style={{ alignSelf: 'flex-start', padding: 4 }}>
             <Feather name="arrow-left" size={22} color="#374151" />
           </Pressable>
           <View style={{ flex: 1, justifyContent: 'center' }}>

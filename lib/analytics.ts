@@ -1,4 +1,25 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import { posthog } from './posthog';
+
+const FLAGS_PATH = `${FileSystem.documentDirectory}analytics-flags.json`;
+// Loaded once and shared, so two checks starting together see the same flags.
+let flagsLoading: Promise<Record<string, true>> | null = null;
+
+function loadFlags(): Promise<Record<string, true>> {
+  flagsLoading ??= (async () => {
+    try { return JSON.parse(await FileSystem.readAsStringAsync(FLAGS_PATH)); } catch { return {}; }
+  })();
+  return flagsLoading;
+}
+
+// True the first time `key` is seen on this device; remembered after that.
+export async function firstTime(key: string): Promise<boolean> {
+  const all = await loadFlags();
+  if (all[key]) return false;
+  all[key] = true;
+  FileSystem.writeAsStringAsync(FLAGS_PATH, JSON.stringify(all)).catch(() => {});
+  return true;
+}
 
 // Feature-adoption events. These record THAT a feature was used, never what
 // was written or said: no journal text, transcripts or tag names leave the
@@ -51,4 +72,14 @@ export function trackAppLock(enabled: boolean) {
 // `first_view` is true the first time that particular reflection is seen.
 export function trackReflectionViewed(props: { type: 'weekly' | 'monthly'; firstView: boolean }) {
   posthog?.capture('reflection_viewed', { reflection_type: props.type, first_view: props.firstView });
+}
+
+// First launch on this device: the install count.
+export async function trackFirstOpen(platform: string) {
+  if (await firstTime('app_first_opened')) posthog?.capture('app_first_opened', { platform });
+}
+
+// The home tab, the first time this account sees it.
+export async function trackHomeFirstViewed(userId: string) {
+  if (await firstTime(`home_first_viewed:${userId}`)) posthog?.capture('home_first_viewed');
 }

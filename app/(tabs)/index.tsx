@@ -4,6 +4,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { router, useFocusEffect } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
+import { trackHomeFirstViewed } from '@/lib/analytics';
 import { WarmBackground } from '@/components/warm-background';
 import { SpinningRing } from '@/components/spinning-ring';
 import { COLORS } from '@/constants/colors';
@@ -105,6 +106,9 @@ const CARD_TEXT_COLORS = [
 ];
 
 export default function HomeScreen() {
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data: { user } }) => { if (user) trackHomeFirstViewed(user.id); });
+  }, []);
   const [sections, setSections] = useState<Section[]>([]);
   const [hasEntries, setHasEntries] = useState(false);
   const [loading, setLoading] = useState(true);

@@ -10,6 +10,7 @@ import { supabase } from '@/lib/supabase';
 import { registerForPushNotifications } from '@/lib/notifications';
 import { syncAllReminderNotifications } from '@/lib/reminder-notifications';
 import { posthog } from '@/lib/posthog';
+import { trackFirstOpen } from '@/lib/analytics';
 import { markReminderOpened } from '@/lib/reminder-attribution';
 import { Platform, AppState, AppStateStatus } from 'react-native';
 import { WarmBackground } from '@/components/warm-background';
@@ -182,6 +183,7 @@ function NotificationDeepLinkHandler() {
 }
 
 export default function RootLayout() {
+  useEffect(() => { trackFirstOpen(Platform.OS); }, []);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [onboardingComplete, setOnboardingComplete] = useState<boolean | undefined>(undefined);
   const [showLaunch, setShowLaunch] = useState(true);
