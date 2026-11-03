@@ -1,8 +1,8 @@
-import { View, Pressable, ActivityIndicator } from 'react-native';
+import { View, Pressable, ActivityIndicator, useWindowDimensions } from 'react-native';
 import Animated, {
   Easing, FadeIn, FadeOut, SharedValue, interpolateColor, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming,
 } from 'react-native-reanimated';
-import { Feather } from '@expo/vector-icons';
+import { Feather, Ionicons } from '@expo/vector-icons';
 import { COLORS } from '@/constants/colors';
 
 const BAR_COUNT = 30;
@@ -58,6 +58,8 @@ export function LiveWaveform({ amplitude }: { amplitude: SharedValue<number> }) 
 }
 
 const BUTTON = 44;
+// The resting mic is a little bigger, and a solid icon rather than an outline.
+const IDLE_BUTTON = 52;
 const buttonShadow = {
   shadowColor: '#1c1917', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.08, shadowRadius: 4, elevation: 2,
 };
@@ -80,12 +82,14 @@ export function VoiceMicControl({
   onStop: () => void;
   onCancel: () => void;
 }) {
+  const { width: windowWidth } = useWindowDimensions();
   if (isRecording) {
     return (
       <Animated.View
         entering={FadeIn.duration(150)}
         exiting={FadeOut.duration(100)}
-        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        // While recording, the controls take 70% of the screen, centred.
+        style={{ width: Math.round(windowWidth * 0.7), alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Pressable
           onPress={onCancel}
           accessibilityRole="button"
@@ -120,12 +124,12 @@ export function VoiceMicControl({
       accessibilityRole="button"
       accessibilityLabel="Dictate with your voice"
       style={{
-        width: BUTTON, height: BUTTON, borderRadius: BUTTON / 2,
+        width: IDLE_BUTTON, height: IDLE_BUTTON, borderRadius: IDLE_BUTTON / 2,
         backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', ...buttonShadow,
       }}>
       {connecting
         ? <ActivityIndicator color="#a8a29e" size="small" />
-        : <Feather name="mic" size={19} color={COLORS.primary} />}
+        : <Ionicons name="mic" size={26} color={COLORS.primary} />}
     </Pressable>
   );
 }

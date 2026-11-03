@@ -155,19 +155,14 @@ function TextComposer({
 
       {!dictation.isRecording && <TagPicker selected={tags} onChange={setTags} />}
 
-      <View style={{
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-        paddingHorizontal: 24, paddingTop: 8, marginBottom: bottomInset,
-      }}>
+      <View style={{ alignItems: 'center', paddingHorizontal: 24, paddingTop: 8, marginBottom: bottomInset }}>
         {dictation.errorKind ? (
-          // The message takes the place of the recording controls.
-          <View style={{ flex: 1, alignItems: 'center' }}>
-            <DictationNotice kind={dictation.errorKind} onDismiss={dictation.dismissError} onAction={dictation.noticeAction} />
-          </View>
+          // The message takes the place of the recording controls, full width.
+          <DictationNotice kind={dictation.errorKind} onDismiss={dictation.dismissError} onAction={dictation.noticeAction} />
         ) : (
           <>
             {!dictation.isRecording ? (
-              <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#c4b9b0' }}>
+              <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#c4b9b0', marginBottom: 8 }}>
                 {`${wordCount} ${wordCount === 1 ? 'word' : 'words'}`}
               </Text>
             ) : null}

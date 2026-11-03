@@ -22,7 +22,7 @@ export function DictationNotice({
     <View
       accessibilityRole="alert"
       style={{
-        width: '70%', minWidth: 240, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         backgroundColor: '#ffffff', borderRadius: 30, paddingHorizontal: 12, paddingVertical: 11,
         shadowColor: '#1c1917', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.10, shadowRadius: 10, elevation: 3,
       }}>
