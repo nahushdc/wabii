@@ -10,6 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { clearLocalJournalData, currentUserId, getPendingEntries, syncPendingEntries } from '@/lib/offline-entries';
 import { DEV_TOOLS_EMAIL, expireSavedSession, isPretendingOffline, onDevToolsChange, setPretendOffline } from '@/lib/dev-tools';
 import { ReliableSwitch } from '@/components/reliable-switch';
+import { getVoiceTiming, onVoiceTiming, VoiceTiming } from '@/lib/voice-timing';
 
 function getInitials(nameOrEmail: string) {
   const parts = nameOrEmail.split(/[\s@]+/);
@@ -89,6 +90,9 @@ export default function ProfileScreen() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [pretendOffline, setPretendOfflineState] = useState(false);
+  const [voiceTiming, setVoiceTimingState] = useState<VoiceTiming>(getVoiceTiming());
+
+  useEffect(() => onVoiceTiming(() => setVoiceTimingState(getVoiceTiming())), []);
 
   useEffect(() => {
     isPretendingOffline().then(setPretendOfflineState);
@@ -278,6 +282,18 @@ export default function ProfileScreen() {
                 />
               </View>
               <MenuItem label="Expire my sign-in now" subtitle="Test what happens after an hour offline" icon="clock" onPress={handleExpireSession} />
+              <View style={{ paddingVertical: 12 }}>
+                <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 14, color: '#1c1917' }}>Last dictation</Text>
+                <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#a8a29e', marginTop: 2, lineHeight: 17 }}>
+                  {voiceTiming.listeningAfterMs === undefined
+                    ? 'None yet this session.'
+                    : `Listening after ${(voiceTiming.listeningAfterMs / 1000).toFixed(2)} s`
+                      + (voiceTiming.connectedAfterMs !== undefined ? ` · connected after ${(voiceTiming.connectedAfterMs / 1000).toFixed(2)} s` : ' · still connecting')
+                      + (voiceTiming.path ? ` · via ${voiceTiming.path}` : '')
+                      + (voiceTiming.handOffs ? ` · ${voiceTiming.handOffs} hand-off${voiceTiming.handOffs === 1 ? '' : 's'}` : '')
+                      + (voiceTiming.reconnects ? ` · ${voiceTiming.reconnects} reconnect${voiceTiming.reconnects === 1 ? '' : 's'}` : '')}
+                </Text>
+              </View>
             </View>
           )}
 

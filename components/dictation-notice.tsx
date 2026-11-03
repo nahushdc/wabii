@@ -1,40 +1,51 @@
-import { View, Text } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { COLORS } from '@/constants/colors';
 
-type Notice = { icon: keyof typeof Feather.glyphMap; title: string; body: string };
+export type DictationNoticeKind = 'offline' | 'stopped' | 'mic' | 'unreachable' | 'other';
 
-// Turns a dictation error into a short, calm note: what's wrong, and what to do.
-function describe(message: string): Notice {
-  if (/connect|network|internet/i.test(message)) {
-    return { icon: 'wifi-off', title: 'No internet', body: 'You can keep typing.' };
-  }
-  if (/stopped/i.test(message)) {
-    return { icon: 'mic-off', title: 'Dictation stopped', body: 'Your text is saved. Tap the mic to continue.' };
-  }
-  if (/microphone/i.test(message)) {
-    return { icon: 'mic-off', title: 'Microphone is off', body: 'Allow microphone access to dictate.' };
-  }
-  return { icon: 'alert-circle', title: "Dictation isn't working", body: message };
-}
+const COPY: Record<DictationNoticeKind, { title: string; body: string; icon: keyof typeof Feather.glyphMap }> = {
+  offline: { title: 'Not connected to the internet', body: 'Retry or type instead', icon: 'refresh-cw' },
+  stopped: { title: 'Dictation stopped', body: 'Tap to continue speaking', icon: 'mic' },
+  mic: { title: 'Microphone is off', body: 'Allow it in Settings', icon: 'settings' },
+  unreachable: { title: 'The mic is having a moment', body: 'Retry or type instead', icon: 'refresh-cw' },
+  other: { title: "Dictation isn't available", body: 'Retry or type instead', icon: 'refresh-cw' },
+};
 
-// A small card that sits beside the mic button, where the person just tapped.
-export function DictationNotice({ message }: { message: string }) {
-  if (!message) return null;
-  const { icon, title, body } = describe(message);
+// A pill that takes the place of the recording controls: dismiss on the left,
+// what happened in the middle, the one thing that helps on the right.
+export function DictationNotice({
+  kind, onDismiss, onAction,
+}: { kind: DictationNoticeKind; onDismiss: () => void; onAction: () => void }) {
+  const { title, body, icon } = COPY[kind];
   return (
     <View
       accessibilityRole="alert"
       style={{
-        flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 10,
-        backgroundColor: '#ffffff', borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9,
-        shadowColor: '#1c1917', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 5, elevation: 2,
+        width: '70%', minWidth: 240, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        backgroundColor: '#ffffff', borderRadius: 30, paddingHorizontal: 12, paddingVertical: 11,
+        shadowColor: '#1c1917', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.10, shadowRadius: 10, elevation: 3,
       }}>
-      <Feather name={icon} size={19} color={COLORS.primary} />
-      <View style={{ flexShrink: 1 }}>
-        <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, lineHeight: 16, color: '#1c1917' }}>{title}</Text>
-        <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 11.5, lineHeight: 15, color: '#78716c' }}>{body}</Text>
+      <Pressable
+        onPress={onDismiss}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss"
+        style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: '#FDE6DB', alignItems: 'center', justifyContent: 'center' }}>
+        <Feather name="x" size={18} color={COLORS.primary} />
+      </Pressable>
+      <View style={{ flex: 1, alignItems: 'center', paddingHorizontal: 6 }}>
+        <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14.5, lineHeight: 18, color: COLORS.primary, textAlign: 'center' }}>{title}</Text>
+        <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#78716c', marginTop: 2, textAlign: 'center' }}>{body}</Text>
       </View>
+      <Pressable
+        onPress={onAction}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={body}
+        style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' }}>
+        <Feather name={icon} size={18} color="#ffffff" />
+      </Pressable>
     </View>
   );
 }

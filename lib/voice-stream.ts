@@ -53,14 +53,20 @@ export class VoiceStreamManager {
   private buffer: Uint8Array[] = [];
   private bufferedBytes = 0;
   private holding = false; // audio is being held for a hand-off
-  private state: 'idle' | 'live' | 'recovering' | 'stopped' = 'idle';
+  private state: 'idle' | 'connecting' | 'live' | 'recovering' | 'stopped' = 'idle';
+  private startPromise: Promise<void> | null = null;
+  private startedAt = 0;
+  private connectedAfterMs: number | null = null;
+  private handOffCount = 0;
+  private reconnectCount = 0;
   private rotateTimer: ReturnType<typeof setTimeout> | null = null;
   private retired = new WeakSet<VoiceSocket>(); // closed on purpose; ignore their close events
   private handingOff = false;
+  private handOffDone: Promise<void> | null = null;
 
   constructor(options: VoiceStreamOptions) {
     this.opts = {
-      paths: ['direct', 'relay'],
+      paths: ['relay', 'direct'],
       rotateAfterMs: { relay: 120_000 },
       retryDelaysMs: [1000, 2000, 4000],
       maxBufferedBytes: 16000 * 2 * 30,
@@ -70,13 +76,25 @@ export class VoiceStreamManager {
     this.activePath = this.opts.paths[0];
   }
 
-  // First connection. Tries each path in turn; throws if none opens.
-  async start(): Promise<void> {
+  // First connection. Tries each path in turn; rejects if none opens. Audio
+  // sent while it is still connecting is held and goes out once it is open, so
+  // the recording can start straight away.
+  start(): Promise<void> {
+    this.state = 'connecting';
+    this.startedAt = Date.now();
+    this.startPromise = this.connectFirst();
+    return this.startPromise;
+  }
+
+  private async connectFirst(): Promise<void> {
     let lastError: unknown = null;
     for (const path of this.opts.paths) {
+      if (this.hasStopped()) return;
       try {
         const socket = await this.opts.connect(path);
+        if (this.hasStopped()) { try { socket.close(); } catch {} return; } // stopped while connecting
         this.state = 'live';
+        this.connectedAfterMs = Date.now() - this.startedAt;
         this.adopt(socket, path);
         this.opts.onStatus?.('live');
         return;
@@ -85,7 +103,23 @@ export class VoiceStreamManager {
       }
     }
     this.state = 'stopped';
+    this.buffer = [];
+    this.bufferedBytes = 0;
     throw lastError instanceof Error ? lastError : new Error('Could not connect for live transcription.');
+  }
+
+  private hasStopped(): boolean {
+    return this.state === 'stopped';
+  }
+
+  // For the developer readout: how the last session went.
+  stats() {
+    return {
+      path: this.activePath,
+      connectedAfterMs: this.connectedAfterMs,
+      handOffs: this.handOffCount,
+      reconnects: this.reconnectCount,
+    };
   }
 
   send(chunk: Uint8Array): void {
@@ -105,6 +139,16 @@ export class VoiceStreamManager {
   // The person ended the recording: let the last words come through, then close.
   async stop(): Promise<void> {
     if (this.state === 'stopped') return;
+    // Still connecting: give it a moment, so what was said before it opened
+    // is sent and its last words come back.
+    if (this.state === 'connecting' && this.startPromise) {
+      await Promise.race([this.startPromise.catch(() => {}), new Promise(r => setTimeout(r, 6000))]);
+      if (this.hasStopped()) return;
+    }
+    // Mid hand-off: let it finish first, or the audio being held for the new
+    // connection would be thrown away.
+    if (this.handOffDone) await Promise.race([this.handOffDone, new Promise(r => setTimeout(r, 4000))]);
+    if (this.hasStopped()) return;
     this.state = 'stopped';
     this.clearRotation();
     const socket = this.active;
@@ -178,7 +222,12 @@ export class VoiceStreamManager {
 
   // Replace the connection before it is shut down: open the next one first, let
   // the old one finish its last words, then switch, so no audio is lost.
-  private async handOff() {
+  private handOff(): Promise<void> {
+    this.handOffDone = this.doHandOff().finally(() => { this.handOffDone = null; });
+    return this.handOffDone;
+  }
+
+  private async doHandOff() {
     if (this.state !== 'live' || this.handingOff || !this.active) return;
     this.handingOff = true;
     const old = this.active;
@@ -206,6 +255,7 @@ export class VoiceStreamManager {
     }
     this.holding = false;
     this.adopt(next, this.activePath);
+    this.handOffCount++;
     this.opts.onSwitch?.();
     this.handingOff = false;
   }
@@ -231,6 +281,7 @@ export class VoiceStreamManager {
         if (this.state !== 'recovering') { try { socket.close(); } catch {} return; }
         this.state = 'live';
         this.adopt(socket, attempts[i]);
+        this.reconnectCount++;
         this.opts.onSwitch?.();
         this.opts.onStatus?.('live');
         return;

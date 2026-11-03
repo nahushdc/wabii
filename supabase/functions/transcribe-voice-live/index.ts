@@ -99,7 +99,9 @@ Deno.serve(async (req) => {
   const deepgramUrl =
     `wss://api.deepgram.com/v1/listen?model=nova-3&language=${language}` +
     `&encoding=linear16&sample_rate=16000&channels=1` +
-    `&punctuate=true&smart_format=true&interim_results=true&endpointing=100`;
+    `&punctuate=true&smart_format=true&interim_results=true&endpointing=100` +
+    // Keeps Deepgram from using anyone's voice to improve its own models.
+    `&mip_opt_out=true`;
 
   const deepgramSocket = new WS(deepgramUrl, { headers: { Authorization: `Token ${deepgramKey}` } });
 

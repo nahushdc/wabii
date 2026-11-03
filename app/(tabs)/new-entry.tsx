@@ -15,6 +15,7 @@ import { useLiveTranscription } from '@/hooks/use-live-transcription';
 import { cancelTodaysReminderOccurrencesIfJournaled } from '@/lib/reminder-notifications';
 import { VoiceMicControl } from '@/components/voice-pulse';
 import { DictationNotice } from '@/components/dictation-notice';
+import type { DictationErrorKind } from '@/hooks/use-live-transcription';
 import { posthog } from '@/lib/posthog';
 import { consumeReminderAttribution } from '@/lib/reminder-attribution';
 import { posthogLogs } from '@/lib/posthog-logs';
@@ -39,6 +40,10 @@ type Dictation = {
   connecting: boolean;
   interimText: string;
   error: string;
+  errorKind: DictationErrorKind | null;
+  offline: boolean;
+  dismissError: () => void;
+  noticeAction: () => void;
   amplitude: SharedValue<number>;
   start: () => void;
   stop: () => void;
@@ -154,23 +159,29 @@ function TextComposer({
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: 24, paddingTop: 8, marginBottom: bottomInset,
       }}>
-        {dictation.error ? (
-          <View style={{ flex: 1, flexDirection: 'row', marginRight: 12 }}>
-            <DictationNotice message={dictation.error} />
+        {dictation.errorKind ? (
+          // The message takes the place of the recording controls.
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <DictationNotice kind={dictation.errorKind} onDismiss={dictation.dismissError} onAction={dictation.noticeAction} />
           </View>
-        ) : !dictation.isRecording ? (
-          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#c4b9b0' }}>
-            {`${wordCount} ${wordCount === 1 ? 'word' : 'words'}`}
-          </Text>
-        ) : null}
-        <VoiceMicControl
-          isRecording={dictation.isRecording}
-          connecting={dictation.connecting}
-          amplitude={dictation.amplitude}
-          onStart={dictation.start}
-          onStop={dictation.stop}
-          onCancel={dictation.cancel}
-        />
+        ) : (
+          <>
+            {!dictation.isRecording ? (
+              <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#c4b9b0' }}>
+                {`${wordCount} ${wordCount === 1 ? 'word' : 'words'}`}
+              </Text>
+            ) : null}
+            <VoiceMicControl
+              isRecording={dictation.isRecording}
+              connecting={dictation.connecting}
+              amplitude={dictation.amplitude}
+              onStart={dictation.start}
+              onStop={dictation.stop}
+              onCancel={dictation.cancel}
+              dimmed={dictation.offline}
+            />
+          </>
+        )}
       </View>
     </View>
   );
@@ -492,7 +503,8 @@ export default function NewEntryScreen() {
         activeThemeId={activeThemeId} setActiveThemeId={setActiveThemeId}
         nightThemeId={nightThemeId} prompts={prompts} promptIndex={promptIndex} setPromptIndex={setPromptIndex}
         dictation={{
-          isRecording: live.isRecording, connecting: live.connecting, interimText: live.interimText, error: live.error,
+          isRecording: live.isRecording, connecting: live.connecting, interimText: live.interimText, error: live.error, errorKind: live.errorKind, offline: live.offline,
+          dismissError: live.dismissError, noticeAction: live.noticeAction,
           amplitude: live.amplitude, start: startDictation, stop: stopDictation, cancel: cancelDictation,
         }}
       />
