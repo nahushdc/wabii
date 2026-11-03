@@ -315,6 +315,76 @@ about yourself**, answered from the whole journal.
   about this" is in the first version; seeding a pursuit from the reason someone
   gave in onboarding; and item 9 (very big questions such as "Who am I?").
 
+### 11. AI voice check-in calls (backlog, not designed or built)
+
+The insight: many people find it hard to sit down and journal from a notification,
+but will talk if someone calls them and asks how the day went. The call becomes
+the journal entry. Related to item 6 (the escalating nudge, whose last step is a
+phone call).
+
+**Three versions**
+- **A. Call-style conversation in the app.** A scheduled notification ("Your
+  evening check-in") opens a call-like screen where an AI companion talks with
+  the person. Easiest; weakest nudge. Probably needs a new build for smooth voice
+  playback and echo handling, but not Apple's call system. Build this first.
+- **B. Rings like WhatsApp.** A full native incoming-call screen, even when
+  locked, with the conversation over the internet (so no per-minute phone
+  charges; the cost is speech-to-text, the AI and text-to-speech). The most
+  cost-effective way to get the "someone is calling me" effect.
+- **C. A real phone call to the person's number.** Needs no app open. Costs per
+  minute, and brings consent, regulation and spam-labelling work. Consent is
+  covered by an explicit opt-in with a verified number, but it still needs a
+  record of consent that can be withdrawn, a check of India's rules for
+  automated calls, and expect some calls to be flagged as spam.
+
+**What every version needs: the conversation engine**
+- Listen, think, speak: speech-to-text (Deepgram, already used), the AI writing a
+  short reply, and text-to-speech, in about a second or less, with the person
+  able to interrupt.
+- A long-running server or a managed voice platform. Supabase functions are cut
+  off at 150 seconds on the free plan, far too short for a call.
+- The person's side of the conversation is saved as the journal entry, with an
+  optional short summary. No call audio is kept unless the person asks (ties to
+  item 8).
+- Privacy: audio passes through the voice and AI providers while the call is
+  live. The privacy screen and policy need a clear voice-call section.
+
+**Version B on iPhone: the risk and how to reduce it**
+- iOS shows a call screen when the app is closed only through a special "VoIP
+  push". Apple requires every one to be reported as an incoming call straight
+  away, or iOS ends the app, and repeated failures stop the app being woken at
+  all. Apple says not to use it for anything but starting VoIP calls. Whether an
+  AI check-in call counts is a judgement for app review; it is a live two-way
+  voice call, which is a fair case, but there is no guarantee.
+- Reduce the risk: (1) make it a genuine call, answering opens a live
+  conversation, ending and declining work, the caller is plainly "Wabii"; (2)
+  the server decides before ringing (already journaled today, paused, quiet
+  hours) so every push really is a call; (3) opt-in schedule, at most one call a
+  day, quiet hours, one-tap pause; (4) honest App Review notes, a "Call me now"
+  button for reviewers, a test account and a demo video; (5) try the TestFlight
+  external review first and ask Apple App Review for guidance; (6) ship A first
+  and make B switchable from the server, falling back to a high-priority
+  "time sensitive" notification (which can break through Focus modes) if Apple
+  objects. Confirm whether that notification level needs an Apple entitlement.
+- Android: since Android 14 the permission for a full-screen call-style alert is
+  only granted automatically to calling and alarm apps; otherwise the user must
+  allow it, and can turn it off. Acceptable for an opt-in feature.
+- Needs: a new app build with native call support, Apple's VoIP push
+  certificate, and a server that sends calls on schedule.
+
+**Safety and design**
+- Say clearly at the start that it is an AI, never imitate a real person.
+- Plan for distress: if someone says they are in crisis, respond with care and
+  point to real help.
+- Respect consent, quiet hours and pause; skip the call if the person already
+  journaled that day; make it easy to switch off.
+
+**Open questions:** which voice and languages (English only, or Hindi and
+English mixed); whether the privacy trade-off of live audio through a provider is
+acceptable with clear wording; cost per call, to be measured in the version A
+prototype; and the exact current text of Apple's guidelines on VoIP push, which
+should be read from Apple's own page before building B.
+
 ## Already shipped (context)
 
 - Text / live-voice (Deepgram streaming) / talk-it-through chat entry capture
