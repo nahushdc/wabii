@@ -11,6 +11,11 @@ export type SelectedTag = {
 type Props = {
   selected: SelectedTag[];
   onChange: (tags: SelectedTag[]) => void;
+  // Optional: let the screen own the sheet and put its own "add tag" button
+  // elsewhere. Then only the picked tags show here.
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 };
 
 const CATEGORIES: TagCategory[] = ['life_area', 'emotion', 'fear', 'custom'];
@@ -22,8 +27,10 @@ const CATEGORY_COLORS: Record<TagCategory, { bg: string; text: string; activeBg:
   custom:     { bg: '#f0fdf4', text: '#4a9e6b', activeBg: '#2d8a56', activeText: '#ffffff' },
 };
 
-export function TagPicker({ selected, onChange }: Props) {
-  const [open, setOpen] = useState(false);
+export function TagPicker({ selected, onChange, open: openProp, onOpenChange, hideTrigger }: Props) {
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (value: boolean) => { if (onOpenChange) onOpenChange(value); else setOpenState(value); };
   const [activeCategory, setActiveCategory] = useState<TagCategory>('life_area');
   const [customInput, setCustomInput] = useState('');
 
@@ -53,6 +60,7 @@ export function TagPicker({ selected, onChange }: Props) {
   return (
     <>
       {/* Selected tag chips + Add button */}
+      {(selected.length > 0 || !hideTrigger) && (
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 24, paddingBottom: 8, alignItems: 'center' }}>
         {selected.map(tag => {
           const c = CATEGORY_COLORS[tag.category];
@@ -66,13 +74,16 @@ export function TagPicker({ selected, onChange }: Props) {
             </Pressable>
           );
         })}
-        <Pressable
-          onPress={() => setOpen(true)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#f0ebe3' }}>
-          <Feather name="tag" size={12} color="#a8a29e" />
-          <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#a8a29e' }}>Add tag</Text>
-        </Pressable>
+        {!hideTrigger && (
+          <Pressable
+            onPress={() => setOpen(true)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#f0ebe3' }}>
+            <Feather name="tag" size={12} color="#a8a29e" />
+            <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#a8a29e' }}>Add tag</Text>
+          </Pressable>
+        )}
       </View>
+      )}
 
       <Modal visible={open} animationType="slide" presentationStyle="pageSheet">
         <View style={{ flex: 1, backgroundColor: '#faf9f7' }}>

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, TextInput, Pressable, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Keyboard, LayoutAnimation, UIManager, BackHandler } from 'react-native';
+import { View, Text, TextInput, Pressable, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Keyboard, LayoutAnimation, UIManager, BackHandler, useWindowDimensions } from 'react-native';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -64,6 +65,11 @@ function TextComposer({
   dictation: Dictation;
 }) {
   const bottomInset = useBottomInset();
+  const { width: windowWidth } = useWindowDimensions();
+  const [tagOpen, setTagOpen] = useState(false);
+  // The tag button sits just left of the centred mic: half the row, less the
+  // mic's radius, a small gap and its own width.
+  const tagButtonLeft = (windowWidth - 48) / 2 - 26 - 14 - 44;
   // While dictating, keep the newest words in view as the text grows.
   const dictationScrollRef = useRef<ScrollView>(null);
   const wordCount = content.trim() === '' ? 0 : content.trim().split(/\s+/).length;
@@ -152,7 +158,9 @@ function TextComposer({
         />
       )}
 
-      {!dictation.isRecording && <TagPicker selected={tags} onChange={setTags} />}
+      {!dictation.isRecording && (
+        <TagPicker selected={tags} onChange={setTags} open={tagOpen} onOpenChange={setTagOpen} hideTrigger />
+      )}
 
       <View style={{ alignItems: 'center', paddingHorizontal: 24, paddingTop: 8, marginBottom: bottomInset }}>
         {dictation.errorKind ? (
@@ -165,16 +173,32 @@ function TextComposer({
                 {`${wordCount} ${wordCount === 1 ? 'word' : 'words'}`}
               </Text>
             ) : null}
-            <VoiceMicControl
-              isRecording={dictation.isRecording}
-              connecting={dictation.connecting}
-              amplitude={dictation.amplitude}
-              onStart={dictation.start}
-              onStop={dictation.stop}
-              onCancel={dictation.cancel}
-              offline={dictation.offline}
-              failed={dictation.errorKind !== null}
-            />
+            <View style={{ width: '100%', alignItems: 'center' }}>
+              {!dictation.isRecording && (
+                <Animated.View
+                  entering={FadeIn.duration(180)}
+                  exiting={FadeOut.duration(100)}
+                  style={{ position: 'absolute', left: tagButtonLeft, top: 4 }}>
+                  <Pressable
+                    onPress={() => setTagOpen(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add tags"
+                    style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#f0ebe3', alignItems: 'center', justifyContent: 'center' }}>
+                    <Feather name="tag" size={19} color="#a8a29e" />
+                  </Pressable>
+                </Animated.View>
+              )}
+              <VoiceMicControl
+                isRecording={dictation.isRecording}
+                connecting={dictation.connecting}
+                amplitude={dictation.amplitude}
+                onStart={dictation.start}
+                onStop={dictation.stop}
+                onCancel={dictation.cancel}
+                offline={dictation.offline}
+                failed={dictation.errorKind !== null}
+              />
+            </View>
           </>
         )}
       </View>
