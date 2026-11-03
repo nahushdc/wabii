@@ -7,6 +7,7 @@ import { TagPicker, SelectedTag } from '@/components/tag-picker';
 import { WarmBackground } from '@/components/warm-background';
 import { useLiveTranscription } from '@/hooks/use-live-transcription';
 import { posthog } from '@/lib/posthog';
+import { trackEntryTagged } from '@/lib/analytics';
 import { getPendingEntries, loadCachedEntries } from '@/lib/offline-entries';
 
 function formatDuration(ms: number) {
@@ -81,6 +82,7 @@ export default function EntryDetailScreen() {
   // While dictating, keep the newest words in view as the text grows.
   const dictationScrollRef = useRef<ScrollView>(null);
   const { isRecording: isDictating, connecting: dictationConnecting, interimText, error: dictationError, durationMs, start: startDictationEngine, stop: stopDictationEngine } = useLiveTranscription({
+    analyticsSurface: 'entry_edit',
     onFinalTranscript: (sessionTranscript) => {
       const base = dictationBaseRef.current;
       setContent(`${base}${base && sessionTranscript ? ' ' : ''}${sessionTranscript}`.trim());
@@ -160,6 +162,11 @@ export default function EntryDetailScreen() {
     posthog?.capture('journal_entry_updated', {
       word_count: content.trim().split(/\s+/).length,
       tag_count: editTags.length,
+    });
+    trackEntryTagged({
+      surface: 'entry_edit',
+      added: editTags.filter(t => !tags.some(old => old.name === t.name && old.category === t.category)),
+      totalTags: editTags.length,
     });
 
     setEntry(prev => prev ? { ...prev, content: content.trim() } : prev);

@@ -18,6 +18,7 @@ import { VoiceMicControl } from '@/components/voice-pulse';
 import { DictationNotice } from '@/components/dictation-notice';
 import type { DictationErrorKind } from '@/hooks/use-live-transcription';
 import { posthog } from '@/lib/posthog';
+import { trackEntryTagged } from '@/lib/analytics';
 import { consumeReminderAttribution } from '@/lib/reminder-attribution';
 import { posthogLogs } from '@/lib/posthog-logs';
 import { clearDraft, currentUserId, loadDraft, newEntryId, queueEntry, saveDraft, syncPendingEntries } from '@/lib/offline-entries';
@@ -259,6 +260,7 @@ export default function NewEntryScreen() {
   // the session transcript, so base + transcript is always the full content.
   const dictationBaseRef = useRef('');
   const live = useLiveTranscription({
+    analyticsSurface: 'new_entry',
     onFinalTranscript: (sessionTranscript) => {
       const base = dictationBaseRef.current;
       const sep = base && sessionTranscript && !/\s$/.test(base) ? ' ' : '';
@@ -438,6 +440,7 @@ export default function NewEntryScreen() {
       used_prompt: usedPrompt,
       from_reminder: consumeReminderAttribution(),
     });
+    trackEntryTagged({ surface: 'new_entry', added: tags, totalTags: tags.length });
     posthogLogs.info('Journal entry saved', {
       word_count: wordCount,
       tag_count: tags.length,

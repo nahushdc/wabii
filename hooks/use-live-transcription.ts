@@ -11,6 +11,7 @@ import { playRecordingStoppedAlert } from '@/lib/voice-alert';
 import { isPretendingOffline } from '@/lib/dev-tools';
 import { isOnline } from '@/lib/connectivity';
 import { recordVoiceTiming } from '@/lib/voice-timing';
+import { trackVoiceJournaling, type VoiceSurface } from '@/lib/analytics';
 
 // English-only (Nova-3 monolingual) for now — the multilingual/code-switching
 // model is noticeably slower, and English-only is also more accurate when
@@ -137,7 +138,12 @@ function pcmLevel(bytes: Uint8Array): number {
 // editing). `onFinalTranscript` fires with the FULL accumulated transcript
 // for the current recording session each time a phrase finalizes — callers
 // decide how to merge that into their own text state (replace vs. append).
-export function useLiveTranscription({ onFinalTranscript }: { onFinalTranscript: (fullSessionTranscript: string) => void }) {
+// `analyticsSurface` names the screen for the voice-journaling adoption event;
+// leave it out (e.g. onboarding) and no event is sent.
+export function useLiveTranscription({ onFinalTranscript, analyticsSurface }: {
+  onFinalTranscript: (fullSessionTranscript: string) => void;
+  analyticsSurface?: VoiceSurface;
+}) {
   const { startRecording: startLiveRecording, stopRecording: stopLiveRecording, isRecording, durationMs } = useLiveAudioRecorder();
   const [interimText, setInterimText] = useState('');
   const [error, setError] = useState('');
@@ -157,6 +163,21 @@ export function useLiveTranscription({ onFinalTranscript }: { onFinalTranscript:
   const managerRef = useRef<VoiceStreamManager | null>(null);
   const finalTranscriptRef = useRef('');
   const finalWordsRef = useRef<TranscriptWord[]>([]);
+  // When the mic actually started for this recording; cleared once reported.
+  const recordingStartedAtRef = useRef<number | null>(null);
+
+  // One voice-journaling event per recording, however it ends, if it ran 5s+.
+  function reportVoiceUse(ended: 'stopped' | 'interrupted' | 'connection_lost') {
+    const startedAt = recordingStartedAtRef.current;
+    recordingStartedAtRef.current = null;
+    if (!analyticsSurface || startedAt === null) return;
+    trackVoiceJournaling({
+      surface: analyticsSurface,
+      seconds: (Date.now() - startedAt) / 1000,
+      wordCount: finalTranscriptRef.current.split(/\s+/).filter(Boolean).length,
+      ended,
+    });
+  }
 
   function fail(kind: DictationErrorKind, message?: string) {
     setErrorKind(kind);
@@ -206,6 +227,7 @@ export function useLiveTranscription({ onFinalTranscript }: { onFinalTranscript:
   }, [isRecording]);
 
   async function interrupted() {
+    reportVoiceUse('interrupted');
     const manager = managerRef.current;
     managerRef.current = null;
     await manager?.stop().catch(() => {});
@@ -244,6 +266,7 @@ export function useLiveTranscription({ onFinalTranscript }: { onFinalTranscript:
   // make it unmistakable, so nobody keeps talking to a recording that ended.
   async function giveUp(kind: DictationErrorKind) {
     stoppingOnPurposeRef.current = true;
+    reportVoiceUse('connection_lost');
     const manager = managerRef.current;
     managerRef.current = null;
     manager?.abort();
@@ -265,6 +288,7 @@ export function useLiveTranscription({ onFinalTranscript }: { onFinalTranscript:
     setFinalWords([]);
     finalTranscriptRef.current = '';
     finalWordsRef.current = [];
+    recordingStartedAtRef.current = null;
     try {
       // No connection: say so straight away and don't start recording.
       if (!(await isOnline())) {
@@ -324,6 +348,7 @@ export function useLiveTranscription({ onFinalTranscript }: { onFinalTranscript:
           amplitude.value = Math.pow(normalized, 0.8);
         },
       });
+      recordingStartedAtRef.current = Date.now();
       recordVoiceTiming({ listeningAfterMs: Date.now() - tappedAt });
     } catch (e: any) {
       managerRef.current?.abort();
@@ -349,6 +374,8 @@ export function useLiveTranscription({ onFinalTranscript }: { onFinalTranscript:
       }
       setInterimText('');
       amplitude.value = 0;
+      // After the last phrase has come through, so the word count includes it.
+      reportVoiceUse('stopped');
       return result;
     } catch (e: any) {
       fail('other', e?.message ? `${e.message} Retry or type instead.` : undefined);

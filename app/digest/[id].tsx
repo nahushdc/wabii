@@ -7,6 +7,7 @@ import { WarmBackground } from '@/components/warm-background';
 import { DigestInsightsPanel, type DigestInsights } from '@/components/digest-insights';
 import { BoldText } from '@/components/bold-text';
 import { posthog } from '@/lib/posthog';
+import { trackReflectionViewed } from '@/lib/analytics';
 
 type Digest = {
   id: string;
@@ -47,6 +48,7 @@ export default function DigestScreen() {
       if (data) {
         setDigest(data);
         setRating(data.rating ?? null);
+        trackReflectionViewed({ type: 'weekly', firstView: !data.seen_at });
         if (!data.seen_at) {
           const { error: seenErr } = await supabase
             .from('weekly_digests')

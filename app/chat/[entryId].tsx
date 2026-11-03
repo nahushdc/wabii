@@ -54,6 +54,7 @@ export default function ChatScreen() {
   // replaces the session transcript, so base + transcript is the full text.
   const dictationBaseRef = useRef('');
   const live = useLiveTranscription({
+    analyticsSurface: 'chat',
     onFinalTranscript: (sessionTranscript) => {
       const base = dictationBaseRef.current;
       const sep = base && sessionTranscript && !/\s$/.test(base) ? ' ' : '';
