@@ -10,7 +10,9 @@ import { BoldText } from '@/components/bold-text';
 import { askAboutDigest, type AskTurn } from '@/lib/digest-ask';
 import { trackReflectionQuestion } from '@/lib/analytics';
 
-const ORANGE = '#E8590C';
+// The same orange as the active tab, on the same white with a faint border and soft shadow.
+const ORANGE = '#E85D2C';
+const EDGE_LINE = 'rgba(28, 25, 23, 0.05)';
 const ICON_SIZE = 46;
 const EDGE = 14;
 // How far the page has to scroll before an empty box tucks itself away.
@@ -158,8 +160,7 @@ export const DigestAsk = forwardRef<DigestAskHandle, { digestId: string; reflect
 
     const barStyle = useAnimatedStyle(() => ({
       width: interpolate(progress.value, [0, 1], [ICON_SIZE, barWidth]),
-      backgroundColor: interpolateColor(progress.value, [0, 0.5], [ORANGE, '#FFFFFF']),
-      borderColor: interpolateColor(progress.value, [0, 0.5], ['rgba(217,200,182,0)', '#D9C8B6']),
+      borderColor: interpolateColor(progress.value, [0, 0.5], [EDGE_LINE, '#D9C8B6']),
     }));
     const iconStyle = useAnimatedStyle(() => ({
       opacity: interpolate(progress.value, [0, 0.4], [1, 0], 'clamp'),
@@ -232,7 +233,11 @@ export const DigestAsk = forwardRef<DigestAskHandle, { digestId: string; reflect
             </View>
           )}
 
-          <Animated.View style={[{ minHeight: ICON_SIZE, borderRadius: ICON_SIZE / 2, borderWidth: 1, overflow: 'hidden', shadowColor: '#1c1917' }, barStyle]}>
+          <Animated.View style={[{
+            minHeight: ICON_SIZE, borderRadius: ICON_SIZE / 2, borderWidth: 1, backgroundColor: '#ffffff',
+            shadowColor: '#1c1917', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.12, shadowRadius: 16, elevation: 8,
+          }, barStyle]}>
+            <View style={{ borderRadius: ICON_SIZE / 2, overflow: 'hidden', minHeight: ICON_SIZE - 2 }}>
             {shown && (
               <Animated.View style={[{ width: barWidth, paddingLeft: 14, paddingRight: 7, paddingVertical: 6 }, contentStyle]}>
                 {quote && (
@@ -282,6 +287,7 @@ export const DigestAsk = forwardRef<DigestAskHandle, { digestId: string; reflect
                 </View>
               </Animated.View>
             )}
+            </View>
 
             {!open && (
               <Animated.View style={[{ position: 'absolute', top: 0, right: 0, width: ICON_SIZE, height: ICON_SIZE }, iconStyle]}>
@@ -290,7 +296,7 @@ export const DigestAsk = forwardRef<DigestAskHandle, { digestId: string; reflect
                   accessibilityRole="button"
                   accessibilityLabel="Ask about this reflection"
                   style={{ width: ICON_SIZE, height: ICON_SIZE, alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="sparkles" size={22} color="#ffffff" />
+                  <Ionicons name="sparkles" size={22} color={ORANGE} />
                 </Pressable>
               </Animated.View>
             )}
