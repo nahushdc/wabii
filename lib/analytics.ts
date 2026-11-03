@@ -74,6 +74,12 @@ export function trackReflectionViewed(props: { type: 'weekly' | 'monthly'; first
   posthog?.capture('reflection_viewed', { reflection_type: props.type, first_view: props.firstView });
 }
 
+// A question asked about a reflection. Never the text itself, only whether a
+// passage was attached and which question in the conversation this is.
+export function trackReflectionQuestion(props: { type: 'weekly' | 'monthly'; hasQuote: boolean; turn: number }) {
+  posthog?.capture('reflection_question_asked', { reflection_type: props.type, has_quote: props.hasQuote, turn: props.turn });
+}
+
 // First launch on this device: the install count.
 export async function trackFirstOpen(platform: string) {
   if (await firstTime('app_first_opened')) posthog?.capture('app_first_opened', { platform });

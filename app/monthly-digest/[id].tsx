@@ -1,11 +1,13 @@
-import { useState, useEffect } from 'react';
-import { View, Text, ScrollView, Pressable, ActivityIndicator, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
+import { useState, useEffect, useRef } from 'react';
+import { View, Text, ScrollView, Pressable, ActivityIndicator, TextInput } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
+import { Feather, Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { supabase } from '@/lib/supabase';
 import { WarmBackground } from '@/components/warm-background';
 import { DigestInsightsPanel, type DigestInsights } from '@/components/digest-insights';
 import { BoldText } from '@/components/bold-text';
+import { DigestAsk, type DigestAskHandle } from '@/components/digest-ask';
 import { posthog } from '@/lib/posthog';
 import { trackReflectionViewed } from '@/lib/analytics';
 
@@ -57,6 +59,9 @@ export default function MonthlyDigestScreen() {
   const [showFeedbackBox, setShowFeedbackBox] = useState(false);
   const [feedbackComment, setFeedbackComment] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
+  const askRef = useRef<DigestAskHandle>(null);
+  // The paragraph held down for "Ask about this".
+  const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchDigest() {
@@ -155,7 +160,12 @@ export default function MonthlyDigestScreen() {
       <ScrollView
         style={{ flex: 1 }}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 42 }}>
+        keyboardDismissMode="on-drag"
+        scrollEventThrottle={16}
+        onScroll={e => askRef.current?.onScroll(e.nativeEvent.contentOffset.y)}
+        onScrollBeginDrag={() => askRef.current?.onDragState(true)}
+        onScrollEndDrag={() => askRef.current?.onDragState(false)}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 120 }}>
         <DigestInsightsPanel insights={digest.insights} />
         <View style={{ backgroundColor: '#FFFCF8', borderRadius: 24, paddingHorizontal: 20, paddingTop: 21, paddingBottom: 8, borderWidth: 1, borderColor: '#E8E0D7' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 19 }}>
@@ -164,6 +174,9 @@ export default function MonthlyDigestScreen() {
               Take your time with this one
             </Text>
           </View>
+          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 11, color: '#a8a29e', marginTop: -12, marginBottom: 16 }}>
+            Press and hold a paragraph to ask about it
+          </Text>
           {sections.map((section, sectionIndex) => {
             const style = sectionStyle(section.title);
             const isPatterns = section.title?.toLowerCase().includes('pattern');
@@ -184,14 +197,42 @@ export default function MonthlyDigestScreen() {
                   const isBullet = paragraph.startsWith('•') || paragraph.startsWith('- ');
                   const body = isBullet ? paragraph.replace(/^[•-]\s*/, '') : paragraph;
                   const leadParagraph = sectionIndex === 0 && paragraphIndex === 0;
+                  const paragraphKey = `${sectionIndex}-${paragraphIndex}`;
+                  const isSelected = selected === paragraphKey;
                   return (
-                    <View key={`${paragraphIndex}-${body.slice(0, 16)}`} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingBottom: 22 }}>
-                      <View style={{ width: isBullet ? 8 : 7, height: isBullet ? 8 : 7, borderRadius: 4, marginTop: leadParagraph ? 10 : 8, backgroundColor: leadParagraph ? '#6D4CAD' : (isPatterns ? '#6D4CAD' : '#D9C8B6') }} />
-                      <BoldText
-                        text={body}
-                        style={{ flex: 1, fontFamily: leadParagraph ? 'Inter_500Medium' : 'Inter_400Regular', fontSize: leadParagraph ? 19 : 16.5, lineHeight: leadParagraph ? 29 : 27, color: '#292524', letterSpacing: 0.05 }}
-                      />
-                    </View>
+                    <Pressable
+                      key={`${paragraphIndex}-${body.slice(0, 16)}`}
+                      onLongPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        setSelected(paragraphKey);
+                      }}
+                      onPress={() => setSelected(null)}
+                      delayLongPress={350}
+                      style={{ paddingBottom: 22 }}>
+                      <View style={{
+                        flexDirection: 'row', alignItems: 'flex-start', gap: 11,
+                        marginHorizontal: -8, paddingHorizontal: 8, marginVertical: -5, paddingVertical: 5, borderRadius: 12,
+                        backgroundColor: isSelected ? '#FBE3D3' : 'transparent',
+                      }}>
+                        <View style={{ width: isBullet ? 8 : 7, height: isBullet ? 8 : 7, borderRadius: 4, marginTop: leadParagraph ? 10 : 8, backgroundColor: leadParagraph ? '#6D4CAD' : (isPatterns ? '#6D4CAD' : '#D9C8B6') }} />
+                        <BoldText
+                          text={body}
+                          style={{ flex: 1, fontFamily: leadParagraph ? 'Inter_500Medium' : 'Inter_400Regular', fontSize: leadParagraph ? 19 : 16.5, lineHeight: leadParagraph ? 29 : 27, color: '#292524', letterSpacing: 0.05 }}
+                        />
+                      </View>
+                      {isSelected && (
+                        <Pressable
+                          onPress={() => {
+                            askRef.current?.openWithQuote(body.replace(/\*\*/g, ''));
+                            setSelected(null);
+                          }}
+                          accessibilityLabel="Ask about this paragraph"
+                          style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, backgroundColor: '#292524', borderRadius: 18, paddingHorizontal: 13, paddingVertical: 8 }}>
+                          <Ionicons name="sparkles" size={14} color="#F5A56B" />
+                          <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 13, color: '#ffffff' }}>Ask about this</Text>
+                        </Pressable>
+                      )}
+                    </Pressable>
                   );
                 })}
               </View>
@@ -205,11 +246,8 @@ export default function MonthlyDigestScreen() {
             </Text>
           </View>
         </View>
-      </ScrollView>
-
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         {/* Rating */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, marginHorizontal: 24, marginBottom: 13 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, marginHorizontal: 4, marginTop: 24, marginBottom: 13 }}>
           <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#8a7a6f' }}>Did this feel true to your month?</Text>
           <Pressable
             onPress={() => handleRating('up')}
@@ -246,7 +284,7 @@ export default function MonthlyDigestScreen() {
         {/* Downvote feedback */}
         {showFeedbackBox && !feedbackSent && (
           <View style={{
-            marginHorizontal: 24, marginBottom: 24, backgroundColor: '#ffffff', borderRadius: 14, padding: 14,
+            marginHorizontal: 4, marginBottom: 12, backgroundColor: '#ffffff', borderRadius: 14, padding: 14,
             shadowColor: '#1c1917', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
           }}>
             <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#1c1917', marginBottom: 8 }}>
@@ -289,8 +327,9 @@ export default function MonthlyDigestScreen() {
           </View>
         )}
 
-        {!showFeedbackBox && !feedbackSent && <View style={{ marginBottom: 10 }} />}
-      </KeyboardAvoidingView>
+      </ScrollView>
+
+      <DigestAsk ref={askRef} digestId={digest.id} />
     </WarmBackground>
   );
 }
