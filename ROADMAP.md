@@ -372,6 +372,16 @@ phone call).
 - Needs: a new app build with native call support, Apple's VoIP push
   certificate, and a server that sends calls on schedule.
 
+**Background recording (decided: build it with the calls, not before)**
+Dictation today stops when the app is minimised or the screen locks; the text
+stays. A call has to keep going when the person switches apps, so background
+audio belongs to this feature. It needs the iPhone audio background setting, an
+Android "recording" notification, a new build, a clear indicator that the mic is
+live, and safety limits (stop after a couple of minutes in the background or on
+a long silence). Edge cases to cover: the connection being cut while minimised
+(hand-off timers need the app awake), another app taking the mic, battery, and
+what the person sees on return.
+
 **Safety and design**
 - Say clearly at the start that it is an AI, never imitate a real person.
 - Plan for distress: if someone says they are in crisis, respond with care and
