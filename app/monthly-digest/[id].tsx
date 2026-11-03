@@ -21,6 +21,10 @@ type MonthlyDigest = {
   insights: DigestInsights | null;
 };
 
+// How far a finger may drift while holding a paragraph before it counts as a scroll.
+const HOLD_SLOP = 14;
+const HOLD_MS = 400;
+
 function formatMonth(dateStr: string) {
   const date = new Date(`${dateStr}T00:00:00`);
   return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -62,6 +66,36 @@ export default function MonthlyDigestScreen() {
   const askRef = useRef<DigestAskHandle>(null);
   // The paragraph held down for "Ask about this".
   const [selected, setSelected] = useState<string | null>(null);
+
+  // Holding a paragraph is read from raw touches. Pressable's own long press
+  // gives up as soon as a real finger drifts a few points, which is nearly always.
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdOrigin = useRef<{ x: number; y: number } | null>(null);
+  const holdFired = useRef(false);
+  function cancelHold() {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    holdOrigin.current = null;
+  }
+  function startHold(key: string, x: number, y: number) {
+    cancelHold();
+    holdFired.current = false;
+    holdOrigin.current = { x, y };
+    holdTimer.current = setTimeout(() => {
+      holdTimer.current = null;
+      holdFired.current = true;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      setSelected(key);
+    }, HOLD_MS);
+  }
+  function moveHold(x: number, y: number) {
+    const origin = holdOrigin.current;
+    if (origin && Math.hypot(x - origin.x, y - origin.y) > HOLD_SLOP) cancelHold();
+  }
+  function endHold() {
+    cancelHold();
+  }
+  useEffect(() => cancelHold, []);
 
   useEffect(() => {
     async function fetchDigest() {
@@ -202,12 +236,11 @@ export default function MonthlyDigestScreen() {
                   return (
                     <Pressable
                       key={`${paragraphIndex}-${body.slice(0, 16)}`}
-                      onLongPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                        setSelected(paragraphKey);
-                      }}
-                      onPress={() => setSelected(null)}
-                      delayLongPress={350}
+                      onPress={() => { if (!holdFired.current) setSelected(null); }} // lifting the finger after a hold is not a tap
+                      onTouchStart={e => startHold(paragraphKey, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+                      onTouchMove={e => moveHold(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+                      onTouchEnd={endHold}
+                      onTouchCancel={cancelHold}
                       style={{ paddingBottom: 22 }}>
                       <View style={{
                         flexDirection: 'row', alignItems: 'flex-start', gap: 11,
