@@ -81,6 +81,19 @@ export async function currentUserId(): Promise<string | null> {
   return getRememberedUserId();
 }
 
+// Saves a tag and returns its id. A wheel feeling carries core and mid; if the
+// database doesn't have those columns yet the write fails, so it is retried
+// as a plain tag rather than losing the feeling.
+async function upsertTag(userId: string, tag: PendingTag): Promise<{ id: string } | null> {
+  const attempt = (t: PendingTag) =>
+    supabase.from('tags').upsert(tagPayload(userId, t), { onConflict: 'user_id,name' }).select('id').single();
+  let { data, error } = await attempt(tag);
+  if ((error || !data) && (tag.core || tag.mid)) {
+    ({ data, error } = await attempt({ name: tag.name, category: tag.category }));
+  }
+  return error || !data ? null : { id: data.id };
+}
+
 // ---------- Pending entries ----------
 
 export async function getPendingEntries(): Promise<PendingEntry[]> {
@@ -136,12 +149,8 @@ async function runSync() {
     if (error) break; // offline or the server is unhappy: keep it queued, retry later
 
     for (const tag of entry.tags) {
-      const { data: tagRow, error: tagErr } = await supabase
-        .from('tags')
-        .upsert(tagPayload(userId, tag), { onConflict: 'user_id,name' })
-        .select('id')
-        .single();
-      if (tagErr || !tagRow) continue;
+      const tagRow = await upsertTag(userId, tag);
+      if (!tagRow) continue;
       await supabase.from('entry_tags').insert({ entry_id: entry.id, tag_id: tagRow.id });
     }
 
@@ -189,12 +198,8 @@ export async function addTagsToEntry(entryId: string, tags: PendingTag[]): Promi
   if (!userId) return false;
   let ok = true;
   for (const tag of tags) {
-    const { data: tagRow, error: tagErr } = await supabase
-      .from('tags')
-      .upsert(tagPayload(userId, tag), { onConflict: 'user_id,name' })
-      .select('id')
-      .single();
-    if (tagErr || !tagRow) { ok = false; continue; }
+    const tagRow = await upsertTag(userId, tag);
+    if (!tagRow) { ok = false; continue; }
     const { error } = await supabase.from('entry_tags').insert({ entry_id: entryId, tag_id: tagRow.id });
     if (error && error.code !== '23505') ok = false; // already attached is fine
   }
