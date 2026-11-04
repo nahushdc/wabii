@@ -16,38 +16,10 @@ const ORANGE = '#E85D2C';
 // just shows the usual order.
 const CHECK_TIMEOUT_MS = 3000;
 
-function formatWhen(iso: string) {
-  const d = new Date(iso);
-  const day = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
-  return `${day}, ${time}`;
-}
-
-function countWords(text: string) {
-  return text.trim().split(/\s+/).filter(Boolean).length;
-}
-
-// The end of what was written, to about three lines of screen. Whole lines
-// are kept from the end; the oldest one kept is trimmed at its start, so the
-// way the entry finished is never cut off.
-function lastLinesOf(text: string, maxLines = 3, charsPerLine = 33) {
-  const lines = text.split(/\n+/).map(line => line.trim()).filter(Boolean);
-  const kept: string[] = [];
-  let room = maxLines;
-  for (let i = lines.length - 1; i >= 0 && room > 0; i--) {
-    const line = lines[i];
-    const needs = Math.ceil(line.length / charsPerLine);
-    if (needs <= room) {
-      kept.unshift(line);
-      room -= needs;
-    } else {
-      const tail = line.slice(line.length - room * charsPerLine);
-      const space = tail.indexOf(' ');
-      kept.unshift(`…${space > -1 && space < 15 ? tail.slice(space + 1) : tail}`);
-      room = 0;
-    }
-  }
-  return kept.join('\n');
+// The start of what was written, with runs of blank lines squeezed so they
+// don't use up the visible lines.
+function openingOf(text: string) {
+  return text.trim().replace(/\n{3,}/g, '\n\n');
 }
 
 // Whether this entry shows pain or something unresolved, so a conversation is
@@ -107,7 +79,6 @@ export default function EntrySavedScreen() {
 
   const [online, setOnline] = useState(true);
   const [checked, setChecked] = useState(false); // whether the connection has been tested yet
-  const [stillOnPhone, setStillOnPhone] = useState(true);
   // undefined: not asked yet or waiting; true: suggest a conversation first; false or null: usual order
   const [deeper, setDeeper] = useState<boolean | null | undefined>(undefined);
   const askedForCheck = useRef(false);
@@ -133,7 +104,6 @@ export default function EntrySavedScreen() {
     let alive = true;
     const check = () => {
       isOnline().then(value => { if (alive) { setOnline(value); setChecked(true); } });
-      isEntryPending(entry.id).then(value => { if (alive) setStillOnPhone(value); });
     };
     check();
     const timer = setInterval(check, 5000);
@@ -150,8 +120,7 @@ export default function EntrySavedScreen() {
 
   if (!entry) return null;
 
-  const words = countWords(entry.content);
-  const savedOnPhoneOnly = !online && stillOnPhone;
+  const opening_text = openingOf(entry.content);
   const allFeelings = [...PRESET_TAGS.emotion, ...custom];
   // The buttons wait a moment for the answer when there's a connection; offline
   // there is nothing to wait for.
@@ -207,6 +176,16 @@ export default function EntrySavedScreen() {
 
   const goHome = () => router.replace('/(tabs)');
 
+  const doneButton = (
+    <Pressable onPress={goHome} accessibilityRole="button">
+      {({ pressed }) => (
+        <View style={{ alignItems: 'center', justifyContent: 'center', borderRadius: 18, paddingVertical: 17, borderWidth: 1, borderColor: '#D9CFC2', backgroundColor: pressed ? '#EFE7DA' : 'transparent' }}>
+          <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#57534e' }}>Done</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+
   const label = (text: string, style?: object) => (
     <Text style={[{ fontFamily: 'Inter_600SemiBold', fontSize: 11, letterSpacing: 1.1, textTransform: 'uppercase', color: '#8a7a6f' }, style]}>{text}</Text>
   );
@@ -254,32 +233,16 @@ export default function EntrySavedScreen() {
         </Pressable>
       </View>
 
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: insets.bottom + 40 }}>
-        <View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Feather name={savedOnPhoneOnly ? 'smartphone' : 'check-circle'} size={19} color={savedOnPhoneOnly ? '#6b5d52' : '#3F7A3F'} />
-            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: savedOnPhoneOnly ? '#6b5d52' : '#3F7A3F' }}>
-              {savedOnPhoneOnly ? 'Saved on this phone' : 'Entry saved'}
-            </Text>
+      {!picking ? (
+        <View style={{ flex: 1 }}>
+          {/* Top half: the start of what was written */}
+          <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: 20 }}>
+            <Text numberOfLines={5} style={{ fontFamily: 'Inter_400Regular', fontSize: 19, lineHeight: 30, color: '#292524' }}>{opening_text}</Text>
           </View>
-          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#8a7a6f', marginTop: 4 }}>{formatWhen(entry.createdAt)}</Text>
-        </View>
 
-        {!picking && (
-          <Animated.View entering={FadeIn.duration(200)}>
-            {/* The end of what was written, and how much of it there was */}
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 28, marginBottom: 10 }}>
-              {label('Your last lines')}
-              <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12.5, color: '#8a7a6f' }}>{words} {words === 1 ? 'word' : 'words'}</Text>
-            </View>
-            <View style={{ borderLeftWidth: 2, borderLeftColor: '#D9C8B6', paddingLeft: 14 }}>
-              <Text numberOfLines={4} style={{ fontFamily: 'Inter_400Regular', fontSize: 17, lineHeight: 26, color: '#44403c' }}>{lastLinesOf(entry.content)}</Text>
-            </View>
-
-            {label('What next?', { marginTop: 36, marginBottom: 12 })}
+          {/* Bottom half: the three choices */}
+          <View style={{ flex: 1, paddingHorizontal: 24, justifyContent: 'flex-end', paddingBottom: insets.bottom + 24 }}>
+            {label('What next?', { marginBottom: 12 })}
             {deciding ? (
               <>
                 <ActionPlaceholder />
@@ -293,17 +256,18 @@ export default function EntrySavedScreen() {
             {!!openNotice && (
               <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#C2410C', marginTop: -4, marginBottom: 10 }}>{openNotice}</Text>
             )}
-
-            <Pressable onPress={goHome} hitSlop={12} style={{ alignSelf: 'center', paddingVertical: 14, marginTop: 6 }}>
-              <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 15, color: '#78716c' }}>Done</Text>
-            </Pressable>
-          </Animated.View>
-        )}
-
-        {picking && (
+            {doneButton}
+          </View>
+        </View>
+      ) : (
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: insets.bottom + 40 }}>
+        {(
           <Animated.View entering={FadeIn.duration(200)}>
             <Text numberOfLines={2} style={{ fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 21, color: '#57534e', marginTop: 14 }}>
-              {lastLinesOf(entry.content, 2, 42)}
+              {opening_text}
             </Text>
 
             <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 20, color: '#1c1917', marginTop: 28 }}>How are you feeling?</Text>
@@ -375,7 +339,8 @@ export default function EntrySavedScreen() {
             </View>
           </Animated.View>
         )}
-      </ScrollView>
+        </ScrollView>
+      )}
     </WarmBackground>
   );
 }
