@@ -235,6 +235,11 @@ export default function EmotionWheelScreen() {
   const normalMidR = ((R.coreIn + R.coreOut) / 2);
   const bigMidR = ((RB.coreIn + RB.coreOut) / 2);
 
+  const handleTapRef = useRef(handleTap);
+  handleTapRef.current = handleTap;
+  const callTap = useCallback((x: number, y: number) => handleTapRef.current(x, y), []);
+
+  const gesture = useMemo(() => {
   const pan = Gesture.Pan()
     .minDistance(8)
     .activeOffsetY([-8, 8])
@@ -246,7 +251,8 @@ export default function EmotionWheelScreen() {
       dragging.set(true);
     })
     .onStart(() => {
-      runOnJS(setSpinning)(true);
+      // Nothing is hidden while the first ring is up, so skip the re-render that would rebuild the gesture mid-swipe.
+      if (!introSV.get()) runOnJS(setSpinning)(true);
     })
     .onUpdate(event => {
       if (!dragging.get()) return;
@@ -271,10 +277,12 @@ export default function EmotionWheelScreen() {
   const tap = Gesture.Tap()
     .maxDistance(10)
     .onEnd((event, success) => {
-      if (success) runOnJS(handleTap)(event.x, event.y);
+      if (success) runOnJS(callTap)(event.x, event.y);
     });
 
-  const gesture = Gesture.Race(pan, tap);
+  return Gesture.Race(pan, tap);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instant, bigMidR, normalMidR, finishSpin, callTap]);
 
   const coreProps = useAnimatedProps(() => ({ rotation: rotation.value, originX: cx, originY: cy }));
   // Large ring settles into the normal one: it shrinks and fades as the normal ring grows in.
