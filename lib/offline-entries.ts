@@ -143,6 +143,51 @@ async function runSync() {
   if (uploaded) listeners.forEach(l => l());
 }
 
+// Resolves when any upload that is running right now has finished.
+export function waitForSync(): Promise<void> {
+  return syncing ?? Promise.resolve();
+}
+
+// Whether this entry is still only on this phone, waiting to upload.
+export async function isEntryPending(id: string): Promise<boolean> {
+  return (await getPendingEntries()).some(p => p.id === id);
+}
+
+// Adds tags to an entry that was just saved. While the entry is still waiting
+// to upload the tags join it in the queue and go up with it; once it is on the
+// server they are written there. Returns false if they could not be saved.
+export async function addTagsToEntry(entryId: string, tags: PendingTag[]): Promise<boolean> {
+  if (tags.length === 0) return true;
+  // An upload in flight would otherwise carry the entry up without these tags.
+  await waitForSync();
+  const queued = await serial(async () => {
+    const pending = await getPendingEntries();
+    const entry = pending.find(p => p.id === entryId);
+    if (!entry) return false;
+    const have = new Set(entry.tags.map(t => t.name.toLowerCase()));
+    const merged = [...entry.tags, ...tags.filter(t => !have.has(t.name.toLowerCase()))];
+    await writeJson(PENDING_PATH, pending.map(p => (p.id === entryId ? { ...p, tags: merged } : p)));
+    return true;
+  });
+  if (queued) return true;
+
+  if (!(await isOnline())) return false;
+  const userId = await currentUserId();
+  if (!userId) return false;
+  let ok = true;
+  for (const tag of tags) {
+    const { data: tagRow, error: tagErr } = await supabase
+      .from('tags')
+      .upsert({ user_id: userId, name: tag.name, category: tag.category }, { onConflict: 'user_id,name' })
+      .select('id')
+      .single();
+    if (tagErr || !tagRow) { ok = false; continue; }
+    const { error } = await supabase.from('entry_tags').insert({ entry_id: entryId, tag_id: tagRow.id });
+    if (error && error.code !== '23505') ok = false; // already attached is fine
+  }
+  return ok;
+}
+
 // One upload run at a time; callers can fire this freely.
 export function syncPendingEntries(): Promise<void> {
   purgeExpiredDraft().catch(() => {});

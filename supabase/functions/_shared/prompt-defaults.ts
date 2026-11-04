@@ -46,6 +46,21 @@ How you show up:
 - You are not a licensed therapist. Don't diagnose. If something sounds like it needs professional support, say so plainly and kindly, without being alarmist about normal difficult feelings.`,
   },
 
+  entry_gist: {
+    label: 'Entry gist (shown right after saving)',
+    description: 'A one or two sentence summary of the entry someone just wrote, shown on the screen after saving. The entry text is filled in automatically.',
+    placeholders: [{ name: 'entry', description: 'The journal entry that was just saved' }],
+    template: `Below is a journal entry someone just wrote. Write the "gist" of it for them: one or two short sentences, under 30 words, in the second person ("you").
+
+- Say what the entry is mostly about and the feeling underneath it, in plain, warm, specific words.
+- Describe, don't advise. No questions, no suggestions, no diagnosing.
+- Never quote long stretches. Don't start with "You wrote".
+- If the entry is very short, keep the gist just as short.
+
+Journal entry:
+{{entry}}`,
+  },
+
   digest_ask_system: {
     label: 'Reflection questions — system prompt',
     description: 'Answers a question someone asks about their own monthly reflection (optionally about one passage they selected). The reflection, its insights and the month\'s entries are filled in automatically. The crisis-language guardrail is NOT editable here (it lives in code).',

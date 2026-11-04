@@ -22,6 +22,7 @@ import { trackEntryTagged } from '@/lib/analytics';
 import { consumeReminderAttribution } from '@/lib/reminder-attribution';
 import { posthogLogs } from '@/lib/posthog-logs';
 import { clearDraft, currentUserId, loadDraft, newEntryId, queueEntry, saveDraft, syncPendingEntries } from '@/lib/offline-entries';
+import { setLastSavedEntry } from '@/lib/last-saved-entry';
 
 // "today, 3:20 pm" / "yesterday, 9:14 pm" / "Mon, 9:14 pm"
 function draftLabel(iso: string) {
@@ -370,7 +371,9 @@ export default function NewEntryScreen() {
       await live.stop();
       await new Promise(r => setTimeout(r, 60));
     }
-    if (contentRef.current.trim()) await handleSave();
+    // Leaving just saves quietly and goes home; the next-steps screen is for
+    // someone who pressed Save.
+    if (contentRef.current.trim()) await handleSave({ leaving: true });
     else router.replace('/(tabs)');
   };
   useFocusEffect(
@@ -397,7 +400,7 @@ export default function NewEntryScreen() {
     setClearedDraft(null);
   }
 
-  async function handleSave() {
+  async function handleSave(options?: { leaving?: boolean }) {
     setError('');
     const finalContent = contentRef.current.trim();
     if (!finalContent) { setError('Add something before saving.'); return; }
@@ -409,12 +412,14 @@ export default function NewEntryScreen() {
     if (!userId) { setError('Please sign in again to save.'); setLoading(false); return; }
 
     skipDraftRef.current = true;
+    const savedId = newEntryId();
+    const savedAt = new Date().toISOString();
     try {
       await queueEntry({
-        id: newEntryId(),
+        id: savedId,
         user_id: userId,
         content: finalContent,
-        created_at: new Date().toISOString(),
+        created_at: savedAt,
         prompt_theme_id: activeThemeId,
         tags: tags.map(t => ({ name: t.name, category: t.category })),
       });
@@ -448,7 +453,12 @@ export default function NewEntryScreen() {
     });
 
     setLoading(false);
-    router.replace('/(tabs)');
+    if (options?.leaving) {
+      router.replace('/(tabs)');
+    } else {
+      setLastSavedEntry({ id: savedId, content: finalContent, createdAt: savedAt });
+      router.replace('/entry-saved');
+    }
   }
 
   const hasContent = content.trim().length > 0 && !live.isRecording;
@@ -468,7 +478,7 @@ export default function NewEntryScreen() {
           <Feather name="arrow-left" size={22} color="#78716c" />
         </Pressable>
         <Pressable
-          onPress={handleSave}
+          onPress={() => handleSave()}
           disabled={loading || !hasContent}
           style={{
             backgroundColor: hasContent ? COLORS.primary : '#e7e5e4',

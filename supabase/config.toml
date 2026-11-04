@@ -44,6 +44,12 @@ verify_jwt = true
 import_map = "./functions/digest-ask/deno.json"
 entrypoint = "./functions/digest-ask/index.ts"
 
+[functions.entry-gist]
+enabled = true
+verify_jwt = true
+import_map = "./functions/entry-gist/deno.json"
+entrypoint = "./functions/entry-gist/index.ts"
+
 [functions.theme-insights]
 enabled = true
 verify_jwt = true
