@@ -67,7 +67,7 @@ function formatDate(iso: string) {
 }
 
 export default function EntryDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, edit } = useLocalSearchParams<{ id: string; edit?: string }>();
   const [entry, setEntry] = useState<Entry | null>(null);
   const [tags, setTags] = useState<Tag[]>([]);
   const [editTags, setEditTags] = useState<SelectedTag[]>([]);
@@ -117,7 +117,12 @@ export default function EntryDetailScreen() {
       ]);
       const { data: entryData } = entryRes;
       const { data: tagData } = tagRes;
-      if (entryData) { setEntry(entryData); setContent(entryData.content); }
+      if (entryData) {
+        setEntry(entryData);
+        setContent(entryData.content);
+        // Coming from the screen after saving, the pencil there opens straight into editing.
+        if (edit === '1') setEditing(true);
+      }
       else if (entryRes.error && entryRes.error.code !== 'PGRST116') {
         // Couldn't reach the server: show the copy kept on the phone, read-only.
         const cached = (await loadCachedEntries()).find(c => c.id === id);

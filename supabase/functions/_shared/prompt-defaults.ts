@@ -46,16 +46,17 @@ How you show up:
 - You are not a licensed therapist. Don't diagnose. If something sounds like it needs professional support, say so plainly and kindly, without being alarmist about normal difficult feelings.`,
   },
 
-  entry_gist: {
-    label: 'Entry gist (shown right after saving)',
-    description: 'A one or two sentence summary of the entry someone just wrote, shown on the screen after saving. The entry text is filled in automatically.',
+  entry_depth: {
+    label: 'Entry check: suggest a conversation first? (after saving)',
+    description: 'Decides, right after an entry is saved, whether to suggest "Dive deeper" (a conversation) before "Log how you feel". Must answer with exactly one word, yes or no. The entry text is filled in automatically.',
     placeholders: [{ name: 'entry', description: 'The journal entry that was just saved' }],
-    template: `Below is a journal entry someone just wrote. Write the "gist" of it for them: one or two short sentences, under 30 words, in the second person ("you").
+    template: `Below is a journal entry someone just wrote. Decide whether it would be worth gently suggesting that they talk it through, rather than just noting how they feel.
 
-- Say what the entry is mostly about and the feeling underneath it, in plain, warm, specific words.
-- Describe, don't advise. No questions, no suggestions, no diagnosing.
-- Never quote long stretches. Don't start with "You wrote".
-- If the entry is very short, keep the gist just as short.
+Answer "yes" if the entry shows pain or distress, an unresolved or tangled emotion, a struggle that keeps coming back, or something the writer seems to be trying to understand or get to the bottom of.
+
+Answer "no" if it is mostly a routine log of the day, a neutral or happy note, or a reflection that already feels settled with nothing left open.
+
+Reply with exactly one word: yes or no.
 
 Journal entry:
 {{entry}}`,

@@ -12,7 +12,9 @@ import { PRESET_TAGS } from '@/lib/preset-tags';
 import { WarmBackground } from '@/components/warm-background';
 
 const ORANGE = '#E85D2C';
-const GIST_TIMEOUT_MS = 9000;
+// How long the screen waits to learn which step to suggest first before it
+// just shows the usual order.
+const CHECK_TIMEOUT_MS = 3000;
 
 function formatWhen(iso: string) {
   const d = new Date(iso);
@@ -21,22 +23,40 @@ function formatWhen(iso: string) {
   return `${day}, ${time}`;
 }
 
-// The first lines of what was written, cut at a word.
-function excerptOf(text: string, limit = 140) {
-  const t = text.replace(/\s+/g, ' ').trim();
-  if (t.length <= limit) return t;
-  const cut = t.slice(0, limit);
-  const space = cut.lastIndexOf(' ');
-  return `${cut.slice(0, space > limit * 0.6 ? space : limit)}…`;
+function countWords(text: string) {
+  return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
-// A short summary from the server. Null for anything that goes wrong, so the
-// screen can fall back to the person's own words.
-async function fetchGist(content: string): Promise<string | null> {
+// The end of what was written, to about three lines of screen. Whole lines
+// are kept from the end; the oldest one kept is trimmed at its start, so the
+// way the entry finished is never cut off.
+function lastLinesOf(text: string, maxLines = 3, charsPerLine = 33) {
+  const lines = text.split(/\n+/).map(line => line.trim()).filter(Boolean);
+  const kept: string[] = [];
+  let room = maxLines;
+  for (let i = lines.length - 1; i >= 0 && room > 0; i--) {
+    const line = lines[i];
+    const needs = Math.ceil(line.length / charsPerLine);
+    if (needs <= room) {
+      kept.unshift(line);
+      room -= needs;
+    } else {
+      const tail = line.slice(line.length - room * charsPerLine);
+      const space = tail.indexOf(' ');
+      kept.unshift(`…${space > -1 && space < 15 ? tail.slice(space + 1) : tail}`);
+      room = 0;
+    }
+  }
+  return kept.join('\n');
+}
+
+// Whether this entry shows pain or something unresolved, so a conversation is
+// worth suggesting first. Null when it can't be told, and the usual order is shown.
+async function checkDepth(content: string): Promise<boolean | null> {
   try {
-    const request = supabase.functions.invoke('entry-gist', { body: { content } })
-      .then(({ data, error }) => (error || typeof data?.gist !== 'string' || !data.gist.trim() ? null : data.gist.trim()));
-    const timeout = new Promise<null>(resolve => setTimeout(() => resolve(null), GIST_TIMEOUT_MS));
+    const request = supabase.functions.invoke('entry-check', { body: { content } })
+      .then(({ data, error }) => (error || typeof data?.deeper !== 'boolean' ? null : data.deeper as boolean));
+    const timeout = new Promise<null>(resolve => setTimeout(() => resolve(null), CHECK_TIMEOUT_MS));
     return await Promise.race([request, timeout]);
   } catch {
     return null;
@@ -77,6 +97,10 @@ function ActionButton({ kind, icon, title, subtitle, onPress, dimmed, busy }: {
   );
 }
 
+function ActionPlaceholder() {
+  return <View style={{ height: 70, borderRadius: 18, backgroundColor: '#EBE3D6', marginBottom: 12 }} />;
+}
+
 export default function EntrySavedScreen() {
   const insets = useSafeAreaInsets();
   const entry = useRef(getLastSavedEntry()).current;
@@ -84,9 +108,9 @@ export default function EntrySavedScreen() {
   const [online, setOnline] = useState(true);
   const [checked, setChecked] = useState(false); // whether the connection has been tested yet
   const [stillOnPhone, setStillOnPhone] = useState(true);
-  const [gist, setGist] = useState<string | null | undefined>(undefined); // undefined: not asked yet
-  const [gistPending, setGistPending] = useState(false);
-  const askedForGist = useRef(false);
+  // undefined: not asked yet or waiting; true: suggest a conversation first; false or null: usual order
+  const [deeper, setDeeper] = useState<boolean | null | undefined>(undefined);
+  const askedForCheck = useRef(false);
 
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -97,7 +121,7 @@ export default function EntrySavedScreen() {
   const [saveFailed, setSaveFailed] = useState(false);
   const [logged, setLogged] = useState<string[] | null>(null);
 
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState<'chat' | 'edit' | null>(null);
   const [openNotice, setOpenNotice] = useState('');
 
   // Nothing to show without an entry just saved (say, after a restart).
@@ -116,21 +140,23 @@ export default function EntrySavedScreen() {
     return () => { alive = false; clearInterval(timer); };
   }, [entry]));
 
-  // Ask for the gist once there's a connection; the person's own words show meanwhile.
+  // Once there's a connection, learn which step to suggest first.
   useEffect(() => {
     // Not before the connection is known, or an offline phone would wait on a request that can't be answered.
-    if (!entry || !checked || !online || askedForGist.current) return;
-    askedForGist.current = true;
-    setGistPending(true);
-    fetchGist(entry.content).then(result => { setGist(result); setGistPending(false); });
+    if (!entry || !checked || !online || askedForCheck.current) return;
+    askedForCheck.current = true;
+    checkDepth(entry.content).then(setDeeper);
   }, [entry, checked, online]);
 
   if (!entry) return null;
 
-  const excerpt = excerptOf(entry.content);
-  const hasGist = typeof gist === 'string';
+  const words = countWords(entry.content);
   const savedOnPhoneOnly = !online && stillOnPhone;
   const allFeelings = [...PRESET_TAGS.emotion, ...custom];
+  // The buttons wait a moment for the answer when there's a connection; offline
+  // there is nothing to wait for.
+  const deciding = !checked || (online && deeper === undefined);
+  const suggestDeeper = online && deeper === true;
 
   function toggle(name: string) {
     setSaveFailed(false);
@@ -159,105 +185,116 @@ export default function EntrySavedScreen() {
     if (ok) { setLogged(chosen); setPicking(false); } else setSaveFailed(true);
   }
 
-  // Chat reads the entry from the server, so it has to have reached it first.
-  async function diveDeeper() {
-    if (!entry || opening || !online) return;
-    setOpening(true);
+  // Chat and the editor read the entry from the server, so it has to have
+  // reached it first.
+  async function openOnceUploaded(kind: 'chat' | 'edit') {
+    if (!entry || opening) return;
+    if (!online) {
+      setOpenNotice(kind === 'edit' ? 'You can edit this once you are back online.' : '');
+      return;
+    }
+    setOpening(kind);
     setOpenNotice('');
     await syncPendingEntries();
     if (await isEntryPending(entry.id)) {
-      setOpening(false);
+      setOpening(null);
       setOpenNotice('Still saving this entry. Try again in a moment.');
       return;
     }
-    setOpening(false);
-    router.push(`/chat/${entry.id}`);
+    setOpening(null);
+    router.push(kind === 'chat' ? `/chat/${entry.id}` : `/entry/${entry.id}?edit=1`);
   }
 
-  const header = (
-    <View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Feather name={savedOnPhoneOnly ? 'smartphone' : 'check-circle'} size={19} color={savedOnPhoneOnly ? '#6b5d52' : '#3F7A3F'} />
-        <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: savedOnPhoneOnly ? '#6b5d52' : '#3F7A3F' }}>
-          {savedOnPhoneOnly ? 'Saved on this phone' : 'Entry saved'}
-        </Text>
-      </View>
-      <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#8a7a6f', marginTop: 4 }}>{formatWhen(entry.createdAt)}</Text>
-    </View>
-  );
+  const goHome = () => router.replace('/(tabs)');
 
   const label = (text: string, style?: object) => (
     <Text style={[{ fontFamily: 'Inter_600SemiBold', fontSize: 11, letterSpacing: 1.1, textTransform: 'uppercase', color: '#8a7a6f' }, style]}>{text}</Text>
   );
 
+  const diveDeeper = (
+    <ActionButton
+      kind={suggestDeeper || logged ? 'primary' : 'secondary'}
+      icon="message-circle"
+      title="Dive deeper"
+      subtitle={online ? 'Talk it through with Wabii' : 'Needs the internet'}
+      onPress={() => openOnceUploaded('chat')}
+      dimmed={!online}
+      busy={opening === 'chat'}
+    />
+  );
+  const logFeelings = logged ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 16, marginBottom: 12, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#E8E0D7' }}>
+      <Feather name="check-circle" size={23} color="#3F7A3F" />
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#292524' }}>Feelings logged</Text>
+        <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, marginTop: 2, color: '#78716c' }}>{logged.join(', ')}</Text>
+      </View>
+    </View>
+  ) : (
+    <ActionButton
+      kind={suggestDeeper ? 'secondary' : 'primary'}
+      icon="smile"
+      title="Log how you feel"
+      subtitle={online ? 'Pick the emotions behind it' : 'Saved now, synced later'}
+      onPress={() => setPicking(true)}
+    />
+  );
+
   return (
     <WarmBackground>
+      {/* Top controls: back on the left, edit on the right, as on the entry page */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingTop: insets.top + 14, paddingBottom: 12 }}>
+        <Pressable onPress={goHome} accessibilityLabel="Back to home" style={{ padding: 4 }}>
+          <Feather name="arrow-left" size={22} color="#78716c" />
+        </Pressable>
+        <Pressable onPress={() => openOnceUploaded('edit')} accessibilityLabel="Edit this entry" style={{ padding: 4 }}>
+          {opening === 'edit'
+            ? <ActivityIndicator size="small" color="#78716c" />
+            : <Feather name="edit-2" size={20} color="#78716c" />}
+        </Pressable>
+      </View>
+
       <ScrollView
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: insets.top + 28, paddingBottom: insets.bottom + 40 }}>
-        {header}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: insets.bottom + 40 }}>
+        <View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Feather name={savedOnPhoneOnly ? 'smartphone' : 'check-circle'} size={19} color={savedOnPhoneOnly ? '#6b5d52' : '#3F7A3F'} />
+            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: savedOnPhoneOnly ? '#6b5d52' : '#3F7A3F' }}>
+              {savedOnPhoneOnly ? 'Saved on this phone' : 'Entry saved'}
+            </Text>
+          </View>
+          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#8a7a6f', marginTop: 4 }}>{formatWhen(entry.createdAt)}</Text>
+        </View>
 
         {!picking && (
           <Animated.View entering={FadeIn.duration(200)}>
-            {/* The gist, or the person's own first lines while it loads or isn't available */}
-            {hasGist ? (
-              <>
-                {label('The gist', { marginTop: 28, marginBottom: 10 })}
-                <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 21, lineHeight: 31, color: '#1c1917' }}>{gist}</Text>
-                <View style={{ borderLeftWidth: 2, borderLeftColor: '#D9C8B6', paddingLeft: 12, marginTop: 14 }}>
-                  <Text numberOfLines={3} style={{ fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 22, color: '#78716c' }}>{excerpt}</Text>
-                </View>
-              </>
-            ) : gistPending || !checked ? (
-              <>
-                {label('The gist', { marginTop: 28, marginBottom: 12 })}
-                <View style={{ height: 16, borderRadius: 8, backgroundColor: '#E6DDD0', width: '92%', marginBottom: 9 }} />
-                <View style={{ height: 16, borderRadius: 8, backgroundColor: '#E6DDD0', width: '66%' }} />
-                <View style={{ borderLeftWidth: 2, borderLeftColor: '#D9C8B6', paddingLeft: 12, marginTop: 18 }}>
-                  <Text numberOfLines={3} style={{ fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 22, color: '#78716c' }}>{excerpt}</Text>
-                </View>
-              </>
-            ) : (
-              <>
-                {label('What you wrote', { marginTop: 28, marginBottom: 10 })}
-                <Text numberOfLines={6} style={{ fontFamily: 'Inter_400Regular', fontSize: 16, lineHeight: 25, color: '#44403c' }}>{excerptOf(entry.content, 260)}</Text>
-              </>
-            )}
+            {/* The end of what was written, and how much of it there was */}
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 28, marginBottom: 10 }}>
+              {label('Your last lines')}
+              <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12.5, color: '#8a7a6f' }}>{words} {words === 1 ? 'word' : 'words'}</Text>
+            </View>
+            <View style={{ borderLeftWidth: 2, borderLeftColor: '#D9C8B6', paddingLeft: 14 }}>
+              <Text numberOfLines={4} style={{ fontFamily: 'Inter_400Regular', fontSize: 17, lineHeight: 26, color: '#44403c' }}>{lastLinesOf(entry.content)}</Text>
+            </View>
 
             {label('What next?', { marginTop: 36, marginBottom: 12 })}
-            <ActionButton
-              kind="primary"
-              icon="message-circle"
-              title="Dive deeper"
-              subtitle={online ? 'Talk it through with Wabii' : 'Needs the internet'}
-              onPress={diveDeeper}
-              dimmed={!online}
-              busy={opening}
-            />
+            {deciding ? (
+              <>
+                <ActionPlaceholder />
+                <ActionPlaceholder />
+              </>
+            ) : (
+              <Animated.View entering={FadeIn.duration(160)}>
+                {suggestDeeper ? <>{diveDeeper}{logFeelings}</> : <>{logFeelings}{diveDeeper}</>}
+              </Animated.View>
+            )}
             {!!openNotice && (
               <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#C2410C', marginTop: -4, marginBottom: 10 }}>{openNotice}</Text>
             )}
 
-            {logged ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 16, marginBottom: 12, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#E8E0D7' }}>
-                <Feather name="check-circle" size={23} color="#3F7A3F" />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#292524' }}>Feelings logged</Text>
-                  <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, marginTop: 2, color: '#78716c' }}>{logged.join(', ')}</Text>
-                </View>
-              </View>
-            ) : (
-              <ActionButton
-                kind="secondary"
-                icon="smile"
-                title="Log how you feel"
-                subtitle={online ? 'Pick the emotions behind it' : 'Saved now, synced later'}
-                onPress={() => setPicking(true)}
-              />
-            )}
-
-            <Pressable onPress={() => router.replace('/(tabs)')} hitSlop={12} style={{ alignSelf: 'center', paddingVertical: 14, marginTop: 6 }}>
+            <Pressable onPress={goHome} hitSlop={12} style={{ alignSelf: 'center', paddingVertical: 14, marginTop: 6 }}>
               <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 15, color: '#78716c' }}>Done</Text>
             </Pressable>
           </Animated.View>
@@ -266,7 +303,7 @@ export default function EntrySavedScreen() {
         {picking && (
           <Animated.View entering={FadeIn.duration(200)}>
             <Text numberOfLines={2} style={{ fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 21, color: '#57534e', marginTop: 14 }}>
-              {hasGist ? gist : excerptOf(entry.content, 90)}
+              {lastLinesOf(entry.content, 2, 42)}
             </Text>
 
             <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 20, color: '#1c1917', marginTop: 28 }}>How are you feeling?</Text>

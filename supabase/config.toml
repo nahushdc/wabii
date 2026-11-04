@@ -44,11 +44,11 @@ verify_jwt = true
 import_map = "./functions/digest-ask/deno.json"
 entrypoint = "./functions/digest-ask/index.ts"
 
-[functions.entry-gist]
+[functions.entry-check]
 enabled = true
 verify_jwt = true
-import_map = "./functions/entry-gist/deno.json"
-entrypoint = "./functions/entry-gist/index.ts"
+import_map = "./functions/entry-check/deno.json"
+entrypoint = "./functions/entry-check/index.ts"
 
 [functions.theme-insights]
 enabled = true
