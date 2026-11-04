@@ -211,7 +211,7 @@ export default function ChatScreen() {
         renderItem={({ item }) => (
           <View style={{
             alignSelf: item.role === 'user' ? 'flex-end' : 'flex-start',
-            backgroundColor: item.role === 'user' ? '#E85D2C' : '#f0ebe3',
+            backgroundColor: item.role === 'user' ? '#E85D2C' : '#ffffff',
             borderRadius: 18,
             paddingHorizontal: 16, paddingVertical: 12,
             maxWidth: '82%',
@@ -226,7 +226,7 @@ export default function ChatScreen() {
         )}
         ListFooterComponent={sending ? (
           <View style={{
-            alignSelf: 'flex-start', backgroundColor: '#f0ebe3', borderRadius: 18,
+            alignSelf: 'flex-start', backgroundColor: '#ffffff', borderRadius: 18,
             paddingHorizontal: 16, paddingVertical: 12,
           }}>
             <ActivityIndicator size="small" color="#a8a29e" />

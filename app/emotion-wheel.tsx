@@ -24,6 +24,10 @@ import { setLoggedEmotions } from '@/lib/last-saved-entry';
 const BASE_WIDTH = 390;
 const CENTER_Y_SHARE = 496 / 844;
 const RADII = { hub: 40, coreIn: 46, coreOut: 120, midIn: 124, midOut: 218, specIn: 222, specOut: 382 };
+// First open: the core ring is drawn large (easier to spin and tap) with two
+// slimmer, empty "ghost" rings beyond it hinting there is more. Once a feeling
+// is chosen it settles to the RADII above.
+const BIG = { hub: 56, coreIn: 66, coreOut: 222, ghost1In: 228, ghost1Out: 292, ghost2In: 298, ghost2Out: 336 };
 const MAX_PICKS = 3;
 const DONE_PILL = '#2B2440';
 const HUB_BORDER = '#CFC7BA';
@@ -94,10 +98,22 @@ export default function EmotionWheelScreen() {
   const [saving, setSaving] = useState(false);
   const [screenReader, setScreenReader] = useState(false);
   const rotation = useSharedValue(0);
+  // true until a feeling is chosen; `introP` eases 1 -> 0 as the ring settles
+  const [intro, setIntro] = useState(true);
+  const introP = useSharedValue(1);
+  const introSV = useSharedValue(true);
+  const justLeftIntro = useRef(false);
+
+  // The large ring must clear the heading and the bottom edge on short phones.
+  const bigS = Math.min(s, Math.max(0.5, Math.min(cy - 150, height - cy - 24) / BIG.ghost2Out));
+  const RB = useMemo(() => ({
+    hub: BIG.hub * bigS, coreIn: BIG.coreIn * bigS, coreOut: BIG.coreOut * bigS,
+    ghost1In: BIG.ghost1In * bigS, ghost1Out: BIG.ghost1Out * bigS, ghost2In: BIG.ghost2In * bigS, ghost2Out: BIG.ghost2Out * bigS,
+  }), [bigS]);
 
   // Latest values for the tap handler, which runs from a gesture callback.
-  const live = useRef({ selectedCore, selectedMid, spinning, picks });
-  live.current = { selectedCore, selectedMid, spinning, picks };
+  const live = useRef({ selectedCore, selectedMid, spinning, picks, intro });
+  live.current = { selectedCore, selectedMid, spinning, picks, intro };
 
   useEffect(() => {
     AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader);
@@ -121,11 +137,23 @@ export default function EmotionWheelScreen() {
     return () => { alive = false; };
   }, [entryId]);
 
+  function leaveIntro() {
+    if (!live.current.intro) return;
+    justLeftIntro.current = true;
+    setTimeout(() => { justLeftIntro.current = false; }, 900);
+    setIntro(false);
+    introSV.set(false);
+    if (reduceMotion) introP.set(0);
+    else introP.set(withTiming(0, { duration: 480, easing: Easing.out(Easing.cubic) }));
+  }
+
   // ----- spinning -----
   const tick = useCallback(() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); }, []);
 
   const finishSpin = useCallback((index: number) => {
     setSpinning(false);
+    // While the large ring is showing, spinning only spins: a feeling is chosen by tapping it.
+    if (live.current.intro) return;
     setSelectedCore(previous => {
       if (previous !== index) setSelectedMid(null); // a new core clears the mid choice
       return index;
@@ -145,6 +173,7 @@ export default function EmotionWheelScreen() {
     const delta = mod(-index * CORE_STEP - current + 180, 360) - 180; // the short way round
     const target = current + delta;
     setSpinning(false);
+    leaveIntro();
     setSelectedCore(previous => {
       if (previous !== index) setSelectedMid(null);
       return index;
@@ -156,12 +185,18 @@ export default function EmotionWheelScreen() {
 
   // ----- taps -----
   function handleTap(x: number, y: number) {
-    const { selectedCore: core, selectedMid: mid, spinning: busy, picks: current } = live.current;
+    const { selectedCore: core, selectedMid: mid, spinning: busy, picks: current, intro: first } = live.current;
     const dx = x - cx;
     const dy = y - cy;
     const r = Math.hypot(dx, dy);
     const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
 
+    if (first) {
+      if (r >= RB.coreIn && r <= RB.coreOut) {
+        spinTo(Math.floor(mod(angle - rotation.get() + CORE_STEP / 2, 360) / CORE_STEP));
+      }
+      return;
+    }
     if (r >= R.coreIn && r <= R.coreOut) {
       spinTo(Math.floor(mod(angle - rotation.get() + CORE_STEP / 2, 360) / CORE_STEP));
       return;
@@ -194,23 +229,24 @@ export default function EmotionWheelScreen() {
   const startRotation = useSharedValue(0);
   const startRadius = useSharedValue(0);
   const dragging = useSharedValue(false);
-  const { coreIn, coreOut } = R;
   const instant = reduceMotion;
+  // How far a swipe turns the wheel: the distance for a quarter of a segment
+  // scales with the ring's middle radius, so the large ring turns more slowly.
+  const normalMidR = ((R.coreIn + R.coreOut) / 2);
+  const bigMidR = ((RB.coreIn + RB.coreOut) / 2);
 
   const pan = Gesture.Pan()
-    .minDistance(4)
-    .onBegin(event => {
-      const r = Math.hypot(event.x - cx, event.y - cy);
-      const onCore = r >= coreIn && r <= coreOut;
-      dragging.set(onCore);
-      if (onCore) {
-        cancelAnimation(rotation);
-        startRotation.set(rotation.get());
-        startRadius.set(Math.max(r, 60 * s));
-      }
+    .minDistance(8)
+    .activeOffsetY([-8, 8])
+    .failOffsetX([-30, 30])
+    .onBegin(() => {
+      cancelAnimation(rotation);
+      startRotation.set(rotation.get());
+      startRadius.set(introSV.get() ? bigMidR : normalMidR);
+      dragging.set(true);
     })
     .onStart(() => {
-      if (dragging.get()) runOnJS(setSpinning)(true);
+      runOnJS(setSpinning)(true);
     })
     .onUpdate(event => {
       if (!dragging.get()) return;
@@ -241,12 +277,24 @@ export default function EmotionWheelScreen() {
   const gesture = Gesture.Race(pan, tap);
 
   const coreProps = useAnimatedProps(() => ({ rotation: rotation.value, originX: cx, originY: cy }));
+  // Large ring settles into the normal one: it shrinks and fades as the normal ring grows in.
+  const settle = R.coreOut / RB.coreOut;
+  const bigLayerProps = useAnimatedProps(() => ({ opacity: Math.min(1, introP.value * 1.6), scale: settle + (1 - settle) * introP.value, originX: cx, originY: cy }));
+  const normalLayerProps = useAnimatedProps(() => ({ opacity: 1 - introP.value, scale: 1 + (1 / settle - 1) * introP.value, originX: cx, originY: cy }));
+  const ghostProps = useAnimatedProps(() => ({ opacity: introP.value }));
 
   // ----- geometry, built once per screen size -----
   const corePaths = useMemo(() => EMOTION_CORES.map((_, i) => ({
     d: sectorPath(cx, cy, R.coreIn, R.coreOut, i * CORE_STEP - CORE_STEP / 2, i * CORE_STEP + CORE_STEP / 2),
     label: point(cx, cy, (R.coreIn + R.coreOut) / 2, i * CORE_STEP),
   })), [cy, R]);
+
+  const corePathsBig = useMemo(() => EMOTION_CORES.map((_, i) => ({
+    d: sectorPath(cx, cy, RB.coreIn, RB.coreOut, i * CORE_STEP - CORE_STEP / 2, i * CORE_STEP + CORE_STEP / 2),
+    label: point(cx, cy, (RB.coreIn + RB.coreOut) / 2, i * CORE_STEP),
+  })), [cy, RB]);
+  const ghost1 = useMemo(() => sectorPath(cx, cy, RB.ghost1In, RB.ghost1Out, -90, 90), [cy, RB]);
+  const ghost2 = useMemo(() => sectorPath(cx, cy, RB.ghost2In, RB.ghost2Out, -90, 90), [cy, RB]);
 
   const core = selectedCore !== null ? EMOTION_CORES[selectedCore] : null;
   const midPaths = useMemo(() => {
@@ -334,29 +382,57 @@ export default function EmotionWheelScreen() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: WHEEL_BACKGROUND }}>
       <Svg width={width} height={height} style={{ position: 'absolute', top: 0, left: 0 }}>
-        {/* The core ring spins; everything in it is drawn once. */}
-        <AnimatedG animatedProps={coreProps}>
-          {corePaths
-            .map((c, i) => ({ ...c, i }))
-            .sort((a, b) => Number(a.i === selectedCore) - Number(b.i === selectedCore))
-            .map(({ d, label, i }) => {
+        {/* First open only: two empty rings beyond the large core ring */}
+        {(intro || justLeftIntro.current) && (
+          <AnimatedG animatedProps={ghostProps}>
+            <Path d={ghost2} fill="#F4EFE6" stroke="#E9E1D4" strokeWidth={1.5} />
+            <Path d={ghost1} fill="#F1EBE1" stroke="#E6DDCF" strokeWidth={1.5} />
+          </AnimatedG>
+        )}
+
+        {/* The large core ring (first open); it spins, and fades as it settles */}
+        <AnimatedG animatedProps={bigLayerProps}>
+          <AnimatedG animatedProps={coreProps}>
+            {corePathsBig.map((c, i) => {
               const coreDef = EMOTION_CORES[i];
               const on = selectedCore === i;
-              const baseAngle = i * CORE_STEP;
               return (
                 <G key={coreDef.id}>
-                  <Path d={d} fill={on ? coreDef.color : tint(coreDef.color, 0.2)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} />
-                  <SvgText x={label[0]} y={label[1] + 4.5} fontSize={13} fontWeight="600" fill={INK} textAnchor="middle" transform={`rotate(${baseAngle} ${label[0]} ${label[1]})`}>
+                  <Path d={c.d} fill={on ? coreDef.color : tint(coreDef.color, 0.2)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} />
+                  <SvgText x={c.label[0]} y={c.label[1] + 6} fontSize={17 * bigS / s} fontWeight="600" fill={INK} textAnchor="middle" transform={`rotate(${i * CORE_STEP} ${c.label[0]} ${c.label[1]})`}>
                     {coreDef.label}
                   </SvgText>
                 </G>
               );
             })}
+          </AnimatedG>
+          <Circle cx={cx} cy={cy} r={RB.hub} fill="#FFFFFF" stroke={HUB_BORDER} strokeWidth={1.5} />
+          <Circle cx={cx} cy={cy} r={5.6 * bigS} fill={INK} />
         </AnimatedG>
 
-        {/* Hub */}
-        <Circle cx={cx} cy={cy} r={R.hub} fill="#FFFFFF" stroke={HUB_BORDER} strokeWidth={1.5} />
-        <Circle cx={cx} cy={cy} r={4 * s} fill={INK} />
+        {/* The normal core ring (once a feeling is chosen); it spins */}
+        <AnimatedG animatedProps={normalLayerProps}>
+          <AnimatedG animatedProps={coreProps}>
+            {corePaths
+              .map((c, i) => ({ ...c, i }))
+              .sort((a, b) => Number(a.i === selectedCore) - Number(b.i === selectedCore))
+              .map(({ d, label, i }) => {
+                const coreDef = EMOTION_CORES[i];
+                const on = selectedCore === i;
+                const baseAngle = i * CORE_STEP;
+                return (
+                  <G key={coreDef.id}>
+                    <Path d={d} fill={on ? coreDef.color : tint(coreDef.color, 0.2)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} />
+                    <SvgText x={label[0]} y={label[1] + 4.5} fontSize={13} fontWeight="600" fill={INK} textAnchor="middle" transform={`rotate(${baseAngle} ${label[0]} ${label[1]})`}>
+                      {coreDef.label}
+                    </SvgText>
+                  </G>
+                );
+              })}
+          </AnimatedG>
+          <Circle cx={cx} cy={cy} r={R.hub} fill="#FFFFFF" stroke={HUB_BORDER} strokeWidth={1.5} />
+          <Circle cx={cx} cy={cy} r={4 * s} fill={INK} />
+        </AnimatedG>
 
         {/* Kinds of the chosen feeling */}
         {core && !spinning && midPaths
@@ -366,7 +442,7 @@ export default function EmotionWheelScreen() {
             const on = selectedMid === j;
             const mid = core.mids[j];
             return (
-              <GrowIn key={`${core.id}-${mid.id}`} delay={j * 25} cx={cx} cy={cy} instant={instant}>
+              <GrowIn key={`${core.id}-${mid.id}`} delay={j * 25 + (justLeftIntro.current ? 200 : 0)} cx={cx} cy={cy} instant={instant}>
                 <Path d={d} fill={on ? core.color : tint(core.color, 0.55)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} />
                 <SvgText x={label[0]} y={label[1] + 4} fontSize={12} fontWeight="500" fill={INK} textAnchor="middle" transform={`rotate(${angle} ${label[0]} ${label[1]})`}>
                   {mid.label}
@@ -394,6 +470,14 @@ export default function EmotionWheelScreen() {
           );
         })}
       </Svg>
+
+      {/* A quiet nudge that the wheel turns: two small chevrons, first open only */}
+      {intro && (
+        <View pointerEvents="none" style={{ position: 'absolute', right: 14, top: cy - 50, height: 100, justifyContent: 'space-between', alignItems: 'center', opacity: 0.55 }}>
+          <Feather name="chevron-up" size={22} color="#8a7a6f" />
+          <Feather name="chevron-down" size={22} color="#8a7a6f" />
+        </View>
+      )}
 
       {/* Touches for the whole wheel */}
       <GestureDetector gesture={gesture}>
