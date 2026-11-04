@@ -127,6 +127,11 @@ export default function EntrySavedScreen() {
   // reached it first.
   async function openOnceUploaded(kind: 'chat' | 'edit') {
     if (!entry || opening) return;
+    // The chat opens straight away and waits for the upload itself, showing the entry and a typing bubble.
+    if (kind === 'chat' && online) {
+      router.push(`/chat/${entry.id}`);
+      return;
+    }
     if (!online) {
       setOpenNotice(kind === 'edit' ? 'You can edit this once you are back online.' : '');
       return;

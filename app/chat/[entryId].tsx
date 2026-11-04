@@ -9,6 +9,9 @@ import { COLORS } from '@/constants/colors';
 import { useLiveTranscription } from '@/hooks/use-live-transcription';
 import { LiveWaveform } from '@/components/voice-pulse';
 import { posthog } from '@/lib/posthog';
+import { getLastSavedEntry } from '@/lib/last-saved-entry';
+import { isEntryPending, syncPendingEntries } from '@/lib/offline-entries';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 type Message = {
   id: string;
@@ -31,9 +34,40 @@ function tempId() {
   return `temp-${Date.now()}-${tempIdCounter++}`;
 }
 
+// Three soft dots that pulse one after another while Wabii is writing.
+function Dot({ delay }: { delay: number }) {
+  const o = useSharedValue(0.35);
+  useEffect(() => {
+    o.value = withDelay(delay, withRepeat(withSequence(
+      withTiming(1, { duration: 420, easing: Easing.inOut(Easing.quad) }),
+      withTiming(0.35, { duration: 420, easing: Easing.inOut(Easing.quad) }),
+    ), -1));
+  }, [delay, o]);
+  const style = useAnimatedStyle(() => ({ opacity: o.value }));
+  return <Animated.View style={[{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#a8a29e' }, style]} />;
+}
+
+function TypingBubble() {
+  return (
+    <View
+      accessibilityLabel="Wabii is writing"
+      style={{ alignSelf: 'flex-start', backgroundColor: '#ffffff', borderRadius: 18, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', gap: 5 }}>
+      <Dot delay={0} />
+      <Dot delay={160} />
+      <Dot delay={320} />
+    </View>
+  );
+}
+
 export default function ChatScreen() {
   const { entryId } = useLocalSearchParams<{ entryId: string }>();
-  const [entryDate, setEntryDate] = useState<string | null>(null);
+  // The entry just saved is already in memory, so it can show before anything is fetched.
+  const justSaved = getLastSavedEntry();
+  const known = justSaved && justSaved.id === entryId ? justSaved : null;
+  const [entryDate, setEntryDate] = useState<string | null>(known?.createdAt ?? null);
+  const [entryText, setEntryText] = useState<string | null>(known?.content ?? null);
+  const [startFailed, setStartFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -102,13 +136,35 @@ export default function ChatScreen() {
   const dictationScrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
+    let alive = true;
     async function load() {
+      setLoading(true);
+      setStartFailed(false);
+      setError('');
+
+      // The conversation is read from the server, so the entry has to have
+      // reached it. The entry and the typing bubble are already on screen meanwhile.
+      if (await isEntryPending(entryId)) {
+        await syncPendingEntries();
+        if (await isEntryPending(entryId)) {
+          if (!alive) return;
+          setError('Still saving this entry. Try again in a moment.');
+          setStartFailed(true);
+          setLoading(false);
+          return;
+        }
+      }
+
       const { data: entry } = await supabase
         .from('journal_entries')
-        .select('created_at')
+        .select('created_at, content')
         .eq('id', entryId)
         .single();
-      if (entry) setEntryDate(entry.created_at);
+      if (!alive) return;
+      if (entry) {
+        setEntryDate(entry.created_at);
+        setEntryText(entry.content);
+      }
 
       const { data: conversation } = await supabase
         .from('chat_conversations')
@@ -122,6 +178,7 @@ export default function ChatScreen() {
           .select('id, role, content')
           .eq('conversation_id', conversation.id)
           .order('created_at', { ascending: true });
+        if (!alive) return;
         if (history && history.length > 0) {
           setMessages(history as Message[]);
           setLoading(false);
@@ -133,19 +190,22 @@ export default function ChatScreen() {
       const { data, error: err } = await supabase.functions.invoke('chat', {
         body: { entry_id: entryId },
       });
+      if (!alive) return;
       if (!err && data?.reply) {
         setMessages([{ id: tempId(), role: 'assistant', content: data.reply }]);
       } else {
         setError('Could not start the conversation. Please try again.');
+        setStartFailed(true);
       }
       setLoading(false);
     }
     load();
-  }, [entryId]);
+    return () => { alive = false; };
+  }, [entryId, attempt]);
 
   async function handleSend() {
     const text = inputRef.current.trim();
-    if (!text || sending) return;
+    if (!text || sending || loading) return;
     setError('');
     updateInput('');
     setMessages(prev => [...prev, { id: tempId(), role: 'user', content: text }]);
@@ -164,14 +224,6 @@ export default function ChatScreen() {
       message_length: text.length,
     });
     setMessages(prev => [...prev, { id: tempId(), role: 'assistant', content: data.reply }]);
-  }
-
-  if (loading) {
-    return (
-      <WarmBackground style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator color="#E85D2C" />
-      </WarmBackground>
-    );
   }
 
   return (
@@ -207,6 +259,11 @@ export default function ChatScreen() {
         data={messages}
         keyExtractor={item => item.id}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 8, gap: 10 }}
+        ListHeaderComponent={entryText ? (
+          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 18, lineHeight: 30, color: '#292524', marginBottom: 6 }}>
+            {entryText}
+          </Text>
+        ) : null}
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
         renderItem={({ item }) => (
           <View style={{
@@ -224,13 +281,12 @@ export default function ChatScreen() {
             </Text>
           </View>
         )}
-        ListFooterComponent={sending ? (
-          <View style={{
-            alignSelf: 'flex-start', backgroundColor: '#ffffff', borderRadius: 18,
-            paddingHorizontal: 16, paddingVertical: 12,
-          }}>
-            <ActivityIndicator size="small" color="#a8a29e" />
-          </View>
+        ListFooterComponent={(loading || sending) ? (
+          <TypingBubble />
+        ) : startFailed ? (
+          <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button" style={{ alignSelf: 'flex-start', paddingVertical: 6 }}>
+            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#E85D2C' }}>Try again</Text>
+          </Pressable>
         ) : null}
       />
 
