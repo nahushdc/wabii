@@ -36,7 +36,7 @@ import {
 } from '@expo-google-fonts/inter';
 
 const PUBLIC_ROUTES = ['log-in', 'sign-up', 'forgot-password', 'reset-password'];
-const PRIVATE_ROUTES = ['profile', 'entry', 'entry-saved', 'digest', 'monthly-digest', 'notifications', 'export', 'therapist-invite', 'chat', 'reminder', 'onboarding', 'prompt-themes', 'prompt-theme', 'theme-insight', 'search-overlay', 'search-onboarding', 'pursuits-onboarding', 'reflection-settings', 'app-lock', 'help'];
+const PRIVATE_ROUTES = ['profile', 'entry', 'entry-saved', 'emotion-wheel', 'digest', 'monthly-digest', 'notifications', 'export', 'therapist-invite', 'chat', 'reminder', 'onboarding', 'prompt-themes', 'prompt-theme', 'theme-insight', 'search-overlay', 'search-onboarding', 'pursuits-onboarding', 'reflection-settings', 'app-lock', 'help'];
 
 function identifyPostHogUser(session: Session) {
   if (!posthog || !session.user.id) return;
@@ -311,7 +311,9 @@ export default function RootLayout() {
     <OnboardingContext.Provider value={setOnboardingComplete}>
       <AuthGuard session={session} onboardingComplete={onboardingComplete} />
       <NotificationDeepLinkHandler />
-      <Stack screenOptions={{ headerShown: false }} />
+      <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="emotion-wheel" options={{ gestureEnabled: false }} />
+        </Stack>
       <StatusBar style="dark" />
       <UpdateBanner />
       <DevOfflineBanner />

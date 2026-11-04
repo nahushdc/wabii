@@ -14,7 +14,20 @@ const DRAFT_PATH = `${DIR}entry-draft.json`;
 const CACHE_PATH = `${DIR}entries-cache.json`;
 const CACHE_LIMIT = 300;
 
-export type PendingTag = { name: string; category: string };
+// `core` and `mid` are set for feelings picked on the emotion wheel: where the
+// word sits (ids from lib/emotions.ts), saved with the tag.
+export type PendingTag = { name: string; category: string; core?: string; mid?: string };
+
+function tagPayload(userId: string, tag: PendingTag) {
+  return {
+    user_id: userId,
+    name: tag.name,
+    category: tag.category,
+    // Only sent when there is something to send, so ordinary tags never depend on the extra columns.
+    ...(tag.core ? { core: tag.core } : {}),
+    ...(tag.mid ? { mid: tag.mid } : {}),
+  };
+}
 
 export type PendingEntry = {
   id: string;
@@ -125,7 +138,7 @@ async function runSync() {
     for (const tag of entry.tags) {
       const { data: tagRow, error: tagErr } = await supabase
         .from('tags')
-        .upsert({ user_id: userId, name: tag.name, category: tag.category }, { onConflict: 'user_id,name' })
+        .upsert(tagPayload(userId, tag), { onConflict: 'user_id,name' })
         .select('id')
         .single();
       if (tagErr || !tagRow) continue;
@@ -178,7 +191,7 @@ export async function addTagsToEntry(entryId: string, tags: PendingTag[]): Promi
   for (const tag of tags) {
     const { data: tagRow, error: tagErr } = await supabase
       .from('tags')
-      .upsert({ user_id: userId, name: tag.name, category: tag.category }, { onConflict: 'user_id,name' })
+      .upsert(tagPayload(userId, tag), { onConflict: 'user_id,name' })
       .select('id')
       .single();
     if (tagErr || !tagRow) { ok = false; continue; }
@@ -245,6 +258,46 @@ export async function loadCachedEntries(): Promise<CachedEntry[]> {
   const userId = await currentUserId();
   const cache = await readJson<{ user_id?: string; entries?: CachedEntry[] }>(CACHE_PATH, {});
   return userId && cache.user_id === userId ? cache.entries ?? [] : [];
+}
+
+// ---------- Feelings on an entry ----------
+
+// The emotion tags an entry has, wherever it currently lives. Null if that
+// can't be told (offline, and the entry has already uploaded).
+export async function getEntryEmotionNames(entryId: string): Promise<string[] | null> {
+  const waiting = (await getPendingEntries()).find(p => p.id === entryId);
+  if (waiting) return waiting.tags.filter(t => t.category === 'emotion').map(t => t.name);
+  if (!(await isOnline())) return null;
+  const { data, error } = await supabase.from('entry_tags').select('tags(name, category)').eq('entry_id', entryId);
+  if (error || !data) return null;
+  // deno-lint-ignore no-explicit-any
+  return data.map((row: any) => row.tags).filter((tag: any) => tag && tag.category === 'emotion').map((tag: any) => tag.name as string);
+}
+
+// Takes tags off an entry, the same two ways as adding them: from the queue
+// while it is still waiting to upload, from the server once it has.
+export async function removeTagsFromEntry(entryId: string, names: string[]): Promise<boolean> {
+  if (names.length === 0) return true;
+  await waitForSync();
+  const gone = new Set(names.map(n => n.toLowerCase()));
+  const queued = await serial(async () => {
+    const pending = await getPendingEntries();
+    const entry = pending.find(p => p.id === entryId);
+    if (!entry) return false;
+    await writeJson(PENDING_PATH, pending.map(p => (p.id === entryId ? { ...p, tags: p.tags.filter(t => !gone.has(t.name.toLowerCase())) } : p)));
+    return true;
+  });
+  if (queued) return true;
+
+  if (!(await isOnline())) return false;
+  const userId = await currentUserId();
+  if (!userId) return false;
+  const { data: rows, error } = await supabase.from('tags').select('id').eq('user_id', userId).in('name', names);
+  if (error) return false;
+  const ids = (rows ?? []).map(r => r.id);
+  if (ids.length === 0) return true;
+  const { error: deleteError } = await supabase.from('entry_tags').delete().eq('entry_id', entryId).in('tag_id', ids);
+  return !deleteError;
 }
 
 // Deleting an account removes everything kept on the phone for it.

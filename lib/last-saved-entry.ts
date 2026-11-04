@@ -13,3 +13,16 @@ export function setLastSavedEntry(entry: LastSavedEntry) {
 export function getLastSavedEntry(): LastSavedEntry | null {
   return last;
 }
+
+// Feelings logged for an entry on the emotion wheel, so the screen after saving
+// can show them when the wheel closes. Memory only, like the entry above.
+const logged = new Map<string, string[]>();
+
+export function setLoggedEmotions(entryId: string, names: string[]) {
+  if (names.length === 0) logged.delete(entryId);
+  else logged.set(entryId, names);
+}
+
+export function getLoggedEmotions(entryId: string): string[] | null {
+  return logged.get(entryId) ?? null;
+}

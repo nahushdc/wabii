@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform, Alert, Keyboard } from 'react-native';
-import { useLocalSearchParams, router } from 'expo-router';
+import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { TagPicker, SelectedTag } from '@/components/tag-picker';
@@ -72,6 +72,25 @@ export default function EntryDetailScreen() {
   const [tags, setTags] = useState<Tag[]>([]);
   const [editTags, setEditTags] = useState<SelectedTag[]>([]);
   const [editing, setEditing] = useState(false);
+
+  // Coming back from the emotion wheel, show the feelings as they are now.
+  const firstFocus = useRef(true);
+  useFocusEffect(useCallback(() => {
+    if (firstFocus.current) { firstFocus.current = false; return; }
+    (async () => {
+      const waiting = (await getPendingEntries()).find(p => p.id === id);
+      if (waiting) {
+        setTags(waiting.tags.map(t => ({ id: t.name, name: t.name, category: t.category })));
+        return;
+      }
+      const { data } = await supabase.from('entry_tags').select('tags(id, name, category)').eq('entry_id', id);
+      if (data) {
+        const loaded = data.map((r: any) => r.tags).filter(Boolean);
+        setTags(loaded);
+        setEditTags(loaded.map((t: Tag) => ({ name: t.name, category: t.category })) as SelectedTag[]);
+      }
+    })();
+  }, [id]));
   const [content, setContent] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -351,7 +370,7 @@ export default function EntryDetailScreen() {
 
           {/* Tags */}
           {tags.length > 0 && (
-            <View style={{ paddingHorizontal: 24, paddingBottom: 40, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <View style={{ paddingHorizontal: 24, paddingBottom: 16, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {tags.map(tag => (
                 <View
                   key={tag.id}
@@ -360,6 +379,20 @@ export default function EntryDetailScreen() {
                 </View>
               ))}
             </View>
+          )}
+
+          {/* Name or change the feelings on the emotion wheel. Only when the entry can be changed:
+              on the server (online) or still waiting on this phone. */}
+          {(!localNotice || localNotice.startsWith('Saved on this phone')) && (
+            <Pressable
+              onPress={() => router.push(`/emotion-wheel?entryId=${id}`)}
+              accessibilityRole="button"
+              style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, marginHorizontal: 24, marginBottom: 40, paddingVertical: 8 }}>
+              <Feather name="smile" size={16} color="#E85D2C" />
+              <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13.5, color: '#E85D2C' }}>
+                {tags.some(t => t.category === 'emotion') ? 'Change your emotions' : 'Name your emotions'}
+              </Text>
+            </Pressable>
           )}
         </ScrollView>
       )}
