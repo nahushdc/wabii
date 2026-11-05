@@ -6,8 +6,8 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { isOnline } from '@/lib/connectivity';
-import { isEntryPending, removeTagsFromEntry, syncPendingEntries } from '@/lib/offline-entries';
-import { getLastSavedEntry, getLoggedEmotions, setLoggedEmotions } from '@/lib/last-saved-entry';
+import { isEntryPending, syncPendingEntries } from '@/lib/offline-entries';
+import { getLastSavedEntry, getLoggedEmotions } from '@/lib/last-saved-entry';
 import { EMOTION_CORES, pickForTagName } from '@/lib/emotions';
 import { WarmBackground } from '@/components/warm-background';
 
@@ -178,15 +178,11 @@ export default function EntrySavedScreen() {
       busy={opening === 'chat'}
     />
   );
-  const openWheel = () => router.push(`/emotion-wheel?entryId=${entry.id}`);
-
-  async function removeFeeling(name: string) {
-    const remaining = (logged ?? []).filter(n => n !== name);
-    setLogged(remaining.length > 0 ? remaining : null); // right away; put back below if it can't be saved
-    const ok = await removeTagsFromEntry(entry!.id, [name]);
-    if (!ok) { setLogged(logged); setOpenNotice("Couldn't remove that feeling. Try again."); return; }
-    setLoggedEmotions(entry!.id, remaining);
-  }
+  const openWheel = () => {
+    if ((logged?.length ?? 0) >= MAX_FEELINGS) { setOpenNotice('You have named three feelings, the most an entry holds.'); return; }
+    setOpenNotice('');
+    router.push(`/emotion-wheel?entryId=${entry.id}`);
+  };
 
   const chipColor = (name: string) => {
     const pick = pickForTagName(name);
@@ -202,22 +198,14 @@ export default function EntrySavedScreen() {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP, marginTop: 20 }}>
       {logged.map(name => (
         <View key={name} style={{ width: tile, height: tile, borderRadius: 18, backgroundColor: chipColor(name), padding: 10, justifyContent: 'flex-end' }}>
-          <Pressable
-            onPress={() => removeFeeling(name)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={`Remove ${name}`}
-            style={{ position: 'absolute', top: 8, right: 8 }}>
-            <Feather name="x" size={16} color="#57534e" />
-          </Pressable>
           <Text numberOfLines={/[\s-]/.test(name) ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, lineHeight: 20, color: '#292524' }}>{name}</Text>
         </View>
       ))}
     </View>
   ) : null;
 
-  // The usual button, whether or not feelings are logged yet; gone only once an entry holds three.
-  const logFeelings = loggedCount < MAX_FEELINGS ? (
+  // The usual button, always there. Once an entry holds three feelings it explains instead of opening the wheel.
+  const logFeelings = (
     <ActionButton
       kind={suggestDeeper ? 'secondary' : 'primary'}
       icon="smile"
@@ -225,7 +213,7 @@ export default function EntrySavedScreen() {
       subtitle={online ? 'Pick the words for what you feel' : 'Saved now, synced later'}
       onPress={openWheel}
     />
-  ) : null;
+  );
 
   return (
     <WarmBackground>

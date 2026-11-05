@@ -12,7 +12,7 @@ import { Feather } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 import { Fraunces_500Medium } from '@expo-google-fonts/fraunces';
 import {
-  EMOTION_CORES, INK, WHEEL_BACKGROUND, pickDescription, tagNameFor, tint, type EmotionPick,
+  EMOTION_CORES, INK, WHEEL_BACKGROUND, meaningFor, pickDescription, tagNameFor, tint, type EmotionPick,
 } from '@/lib/emotions';
 import { addTagsToEntry, getEntryEmotionNames, removeTagsFromEntry } from '@/lib/offline-entries';
 import { setLoggedEmotions } from '@/lib/last-saved-entry';
@@ -545,6 +545,19 @@ export default function EmotionWheelScreen() {
         </Pressable>
         <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>How are you feeling?</Text>
       </View>
+
+      {/* A short meaning of the chosen word, above the save pill */}
+      {picks[0] && meaningFor(picks[0]) !== '' && (
+        <View
+          pointerEvents="none"
+          accessibilityLiveRegion="polite"
+          style={{ position: 'absolute', right: 20, bottom: Math.max(28, insets.bottom + 8) + 58, maxWidth: Math.min(width * 0.62, 280), backgroundColor: '#FFFFFF', borderRadius: 16, paddingVertical: 10, paddingHorizontal: 14 }}>
+          <Text style={{ fontSize: 14, lineHeight: 20, color: INK }}>
+            <Text style={{ fontWeight: '700' }}>{tagNameFor(picks[0])}</Text>
+            {`\n${meaningFor(picks[0])}`}
+          </Text>
+        </View>
+      )}
 
       {canSave && <DonePill picks={picks} onPress={save} bottom={Math.max(28, insets.bottom + 8)} />}
       </Animated.View>
