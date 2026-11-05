@@ -12,7 +12,7 @@ import { Feather } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 import { Fraunces_500Medium } from '@expo-google-fonts/fraunces';
 import {
-  EMOTION_CORES, INK, WHEEL_BACKGROUND, pickDescription, pickForTagName, tagNameFor, tint, type EmotionPick,
+  EMOTION_CORES, INK, WHEEL_BACKGROUND, pickDescription, tagNameFor, tint, type EmotionPick,
 } from '@/lib/emotions';
 import { addTagsToEntry, getEntryEmotionNames, removeTagsFromEntry } from '@/lib/offline-entries';
 import { setLoggedEmotions } from '@/lib/last-saved-entry';
@@ -28,7 +28,8 @@ const RADII = { hub: 40, coreIn: 46, coreOut: 120, midIn: 124, midOut: 218, spec
 // slimmer, empty "ghost" rings beyond it hinting there is more. Once a feeling
 // is chosen it settles to the RADII above.
 const BIG = { hub: 56, coreIn: 66, coreOut: 222, ghost1In: 228, ghost1Out: 292, ghost2In: 298, ghost2Out: 336 };
-const MAX_PICKS = 3;
+// One feeling is added at a time; an entry can hold three in all.
+const MAX_FEELINGS = 3;
 // How far the ring turns for a given swipe, relative to the finger's own distance along the ring.
 const TURN_RATE = 1.5;
 const DONE_PILL = '#2B2440';
@@ -115,8 +116,8 @@ export default function EmotionWheelScreen() {
   }), [bigS]);
 
   // Latest values for the tap handler, which runs from a gesture callback.
-  const live = useRef({ selectedCore, selectedMid, spinning, picks, intro });
-  live.current = { selectedCore, selectedMid, spinning, picks, intro };
+  const live = useRef({ selectedCore, selectedMid, spinning, picks, intro, logged: initialNames });
+  live.current = { selectedCore, selectedMid, spinning, picks, intro, logged: initialNames };
 
   useEffect(() => {
     AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader);
@@ -124,18 +125,16 @@ export default function EmotionWheelScreen() {
     return () => sub.remove();
   }, []);
 
-  // Feelings already on the entry start out picked.
+  // Feelings already on the entry stay as they are; this wheel adds one more. An entry holds three at most.
   useEffect(() => {
     if (!entryId) return;
     let alive = true;
     getEntryEmotionNames(entryId).then(names => {
       if (!alive || !names) return;
-      const known = names
-        .map(name => ({ name, pick: pickForTagName(name) }))
-        .filter((x): x is { name: string; pick: EmotionPick } => x.pick !== null)
-        .slice(0, MAX_PICKS);
-      setInitialNames(known.map(x => x.name));
-      setPicks(known.map(x => x.pick));
+      setInitialNames(names);
+      if (names.length >= MAX_FEELINGS) {
+        Alert.alert('Three feelings are already named', 'Remove one on the entry if you want to add a different one.', [{ text: 'OK', onPress: () => router.back() }]);
+      }
     });
     return () => { alive = false; };
   }, [entryId]);
@@ -220,11 +219,10 @@ export default function EmotionWheelScreen() {
       const word = mids[mid].words[slot];
       const pick: EmotionPick = { coreId: EMOTION_CORES[core].id, midId: mids[mid].id, wordId: word.id };
       const has = current.some(p => p.wordId === pick.wordId && p.midId === pick.midId && p.coreId === pick.coreId);
-      if (has) setPicks(current.filter(p => !(p.wordId === pick.wordId && p.midId === pick.midId && p.coreId === pick.coreId)));
-      else if (current.length < MAX_PICKS) {
-        Haptics.selectionAsync().catch(() => {});
-        setPicks([...current, pick]);
-      }
+      if (has) { setPicks([]); return; }
+      if (live.current.logged.includes(tagNameFor(pick))) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {}); return; }
+      Haptics.selectionAsync().catch(() => {});
+      setPicks([pick]); // choosing another word swaps the choice: one feeling at a time
     }
   }
 
@@ -342,25 +340,46 @@ export default function EmotionWheelScreen() {
 
   // ----- saving -----
   const pickNames = picks.map(tagNameFor);
-  const removedNames = initialNames.filter(name => !pickNames.includes(name));
-  const addedPicks = picks.filter(p => !initialNames.includes(tagNameFor(p)));
-  const canSave = picks.length > 0 || removedNames.length > 0;
+  const canSave = picks.length === 1 && initialNames.length < MAX_FEELINGS;
+  const exitP = useSharedValue(0);
+  const [exiting, setExiting] = useState(false);
+  const left = useRef(false);
+  const leave = useCallback(() => {
+    if (left.current) return;
+    left.current = true;
+    router.back();
+  }, []);
 
   async function save() {
-    if (saving) return;
+    if (saving || exiting || !canSave) return;
     if (!entryId) { router.back(); return; }
     setSaving(true);
-    const removedOk = await removeTagsFromEntry(entryId, removedNames);
-    const addedOk = await addTagsToEntry(entryId, addedPicks.map(p => ({ name: tagNameFor(p), category: 'emotion', core: p.coreId, mid: p.midId })));
+    const addedOk = await addTagsToEntry(entryId, picks.map(p => ({ name: tagNameFor(p), category: 'emotion', core: p.coreId, mid: p.midId })));
     setSaving(false);
-    if (!removedOk || !addedOk) {
-      Alert.alert("Couldn't save your feelings", 'Check your connection and try again.');
+    if (!addedOk) {
+      Alert.alert("Couldn't save your feeling", 'Check your connection and try again.');
       return;
     }
-    setLoggedEmotions(entryId, pickNames);
+    setLoggedEmotions(entryId, [...initialNames, ...pickNames]);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    router.back();
+    if (reduceMotion) { leave(); return; }
+    // The wheel folds away and the feeling lifts off as a chip, then the screen closes.
+    setExiting(true);
+    exitP.set(withTiming(1, { duration: 560, easing: Easing.inOut(Easing.cubic) }, finished => {
+      if (finished) runOnJS(leave)();
+    }));
+    setTimeout(leave, 1200);
   }
+
+  const exitStyle = useAnimatedStyle(() => ({
+    opacity: 1 - exitP.value,
+    transform: [{ scale: 1 - 0.3 * exitP.value }],
+    transformOrigin: origin,
+  }));
+  const chipStyle = useAnimatedStyle(() => ({
+    opacity: exitP.value < 0.2 ? exitP.value * 5 : exitP.value > 0.8 ? (1 - exitP.value) * 5 : 1,
+    transform: [{ translateY: -exitP.value * height * 0.16 }, { scale: 0.85 + 0.25 * exitP.value }],
+  }));
 
   const headingFont = fontsLoaded ? 'Fraunces_500Medium' : undefined;
 
@@ -372,20 +391,20 @@ export default function EmotionWheelScreen() {
           <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back" hitSlop={10}>
             <Feather name="arrow-left" size={22} color={INK} />
           </Pressable>
-          <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>Name what you&apos;re feeling</Text>
+          <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>How are you feeling?</Text>
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 120 }}>
           {EMOTION_CORES.map(c => c.mids.map(m => m.words.map(w => {
             const pick: EmotionPick = { coreId: c.id, midId: m.id, wordId: w.id };
             const on = isPicked(c.id, m.id, w.id);
-            const full = !on && picks.length >= MAX_PICKS;
+            const full = !on && initialNames.includes(tagNameFor(pick));
             return (
               <Pressable
                 key={`${c.id}-${m.id}-${w.id}`}
                 accessibilityRole="button"
                 accessibilityLabel={pickDescription(pick)}
                 accessibilityState={{ selected: on, disabled: full }}
-                onPress={() => setPicks(current => (on ? current.filter(p => !(p.coreId === c.id && p.midId === m.id && p.wordId === w.id)) : current.length < MAX_PICKS ? [...current, pick] : current))}
+                onPress={() => setPicks(on ? [] : [pick])}
                 style={{ minHeight: 44, justifyContent: 'center', paddingVertical: 6 }}>
                 <Text style={{ fontSize: 16, color: INK, fontWeight: on ? '700' : '400' }}>{pickDescription(pick)}</Text>
               </Pressable>
@@ -399,6 +418,7 @@ export default function EmotionWheelScreen() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: WHEEL_BACKGROUND }}>
+      <Animated.View pointerEvents={exiting ? 'none' : 'box-none'} style={[fill, exitStyle]}>
       {/* First open only: two empty rings beyond the large core ring */}
       {(intro || justLeftIntro.current) && (
         <Animated.View pointerEvents="none" style={[fill, ghostStyle]}>
@@ -492,7 +512,7 @@ export default function EmotionWheelScreen() {
               const mid = core.mids[selectedMid];
               const word = mid.words[k];
               const on = isPicked(core.id, mid.id, word.id);
-              const dimmed = !on && picks.length >= MAX_PICKS;
+              const dimmed = !on && initialNames.includes(tagNameFor({ coreId: core.id, midId: mid.id, wordId: word.id }));
               return (
                 <G key={`${core.id}-${mid.id}-${word.id}`}>
                   <Path d={d} fill={on ? core.color : tint(core.color, 0.75)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} opacity={dimmed ? 0.5 : 1} />
@@ -523,10 +543,20 @@ export default function EmotionWheelScreen() {
         <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back" hitSlop={12} style={{ paddingTop: 4 }}>
           <Feather name="arrow-left" size={22} color={INK} />
         </Pressable>
-        <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>Name what you&apos;re feeling</Text>
+        <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>How are you feeling?</Text>
       </View>
 
       {canSave && <DonePill picks={picks} onPress={save} bottom={Math.max(28, insets.bottom + 8)} />}
+      </Animated.View>
+
+      {/* On save: the chosen feeling lifts off as a chip while the wheel folds away */}
+      {exiting && picks[0] && (
+        <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, top: cy - 20, alignItems: 'center' }, chipStyle]}>
+          <View style={{ backgroundColor: EMOTION_CORES.find(c => c.id === picks[0].coreId)?.color, borderRadius: 999, paddingVertical: 10, paddingHorizontal: 20 }}>
+            <Text style={{ fontSize: 17, fontWeight: '600', color: INK }}>{tagNameFor(picks[0])}</Text>
+          </View>
+        </Animated.View>
+      )}
     </GestureHandlerRootView>
   );
 }
@@ -537,13 +567,16 @@ function DonePill({ picks, onPress, bottom }: { picks: EmotionPick[]; onPress: (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Save ${picks.length} ${picks.length === 1 ? 'feeling' : 'feelings'}`}
+      accessibilityLabel={`Save ${picks.map(tagNameFor).join(', ')}`}
       style={{ position: 'absolute', right: 20, bottom }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: DONE_PILL, borderRadius: 999, paddingVertical: 12, paddingHorizontal: 16 }}>
         {picks.map(p => (
-          <View key={`${p.midId}-${p.wordId}`} style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: EMOTION_CORES.find(c => c.id === p.coreId)?.color }} />
+          <View key={`${p.midId}-${p.wordId}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: EMOTION_CORES.find(c => c.id === p.coreId)?.color }} />
+            <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>{tagNameFor(p)}</Text>
+          </View>
         ))}
-        <Feather name="check" size={18} color="#FFFFFF" style={{ marginLeft: picks.length > 0 ? 4 : 0 }} />
+        <Feather name="check" size={18} color="#FFFFFF" style={{ marginLeft: 4 }} />
       </View>
     </Pressable>
   );

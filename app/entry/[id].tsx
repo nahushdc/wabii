@@ -383,14 +383,14 @@ export default function EntryDetailScreen() {
 
           {/* Name or change the feelings on the emotion wheel. Only when the entry can be changed:
               on the server (online) or still waiting on this phone. */}
-          {(!localNotice || localNotice.startsWith('Saved on this phone')) && (
+          {(!localNotice || localNotice.startsWith('Saved on this phone')) && tags.filter(t => t.category === 'emotion').length < 3 && (
             <Pressable
               onPress={() => router.push(`/emotion-wheel?entryId=${id}`)}
               accessibilityRole="button"
               style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, marginHorizontal: 24, marginBottom: 40, paddingVertical: 8 }}>
               <Feather name="smile" size={16} color="#E85D2C" />
               <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13.5, color: '#E85D2C' }}>
-                {tags.some(t => t.category === 'emotion') ? 'Change your emotions' : 'Name your emotions'}
+                {tags.some(t => t.category === 'emotion') ? 'Add another feeling' : 'Name your emotions'}
               </Text>
             </Pressable>
           )}

@@ -6,11 +6,13 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { isOnline } from '@/lib/connectivity';
-import { isEntryPending, syncPendingEntries } from '@/lib/offline-entries';
-import { getLastSavedEntry, getLoggedEmotions } from '@/lib/last-saved-entry';
+import { isEntryPending, removeTagsFromEntry, syncPendingEntries } from '@/lib/offline-entries';
+import { getLastSavedEntry, getLoggedEmotions, setLoggedEmotions } from '@/lib/last-saved-entry';
+import { EMOTION_CORES, pickForTagName } from '@/lib/emotions';
 import { WarmBackground } from '@/components/warm-background';
 
 const ORANGE = '#E85D2C';
+const MAX_FEELINGS = 3; // per entry
 // How long the screen waits to learn which step to suggest first before it
 // just shows the usual order.
 const CHECK_TIMEOUT_MS = 3000;
@@ -176,25 +178,50 @@ export default function EntrySavedScreen() {
     />
   );
   const openWheel = () => router.push(`/emotion-wheel?entryId=${entry.id}`);
-  const logFeelings = logged ? (
-    <Pressable onPress={openWheel} accessibilityRole="button" accessibilityLabel={`Feelings logged: ${logged.join(', ')}. Tap to change`}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 16, marginBottom: 12, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#E8E0D7' }}>
-        <Feather name="check-circle" size={23} color="#3F7A3F" />
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#292524' }}>Feelings logged</Text>
-          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, marginTop: 2, color: '#78716c' }}>{logged.join(', ')}</Text>
+
+  async function removeFeeling(name: string) {
+    const remaining = (logged ?? []).filter(n => n !== name);
+    setLogged(remaining.length > 0 ? remaining : null); // right away; put back below if it can't be saved
+    const ok = await removeTagsFromEntry(entry!.id, [name]);
+    if (!ok) { setLogged(logged); setOpenNotice("Couldn't remove that feeling. Try again."); return; }
+    setLoggedEmotions(entry!.id, remaining);
+  }
+
+  const chipColor = (name: string) => {
+    const pick = pickForTagName(name);
+    return EMOTION_CORES.find(c => c.id === pick?.coreId)?.color ?? '#E8E0D7';
+  };
+
+  const loggedCount = logged?.length ?? 0;
+  const logFeelings = (
+    <>
+      {logged && (
+        <View style={{ borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 12, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#E8E0D7' }}>
+          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#78716c', marginBottom: 8 }}>
+            {loggedCount === 1 ? 'Feeling logged' : 'Feelings logged'}
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {logged.map(name => (
+              <View key={name} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: chipColor(name), borderRadius: 999, paddingLeft: 12, paddingRight: 6, paddingVertical: 5 }}>
+                <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#292524' }}>{name}</Text>
+                <Pressable onPress={() => removeFeeling(name)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${name}`}>
+                  <Feather name="x" size={15} color="#57534e" />
+                </Pressable>
+              </View>
+            ))}
+          </View>
         </View>
-        <Feather name="edit-2" size={16} color="#a8a29e" />
-      </View>
-    </Pressable>
-  ) : (
-    <ActionButton
-      kind={suggestDeeper ? 'secondary' : 'primary'}
-      icon="smile"
-      title="Name your emotions"
-      subtitle={online ? 'Pick the words for what you feel' : 'Saved now, synced later'}
-      onPress={openWheel}
-    />
+      )}
+      {loggedCount < MAX_FEELINGS && (
+        <ActionButton
+          kind={suggestDeeper || logged ? 'secondary' : 'primary'}
+          icon={logged ? 'plus' : 'smile'}
+          title={logged ? 'Add another feeling' : 'Name your emotions'}
+          subtitle={online ? 'Pick the word for what you feel' : 'Saved now, synced later'}
+          onPress={openWheel}
+        />
+      )}
+    </>
   );
 
   return (
