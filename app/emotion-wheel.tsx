@@ -149,6 +149,20 @@ export default function EmotionWheelScreen() {
     else introP.set(withTiming(0, { duration: 480, easing: Easing.out(Easing.cubic) }));
   }
 
+  // Back to the opening view: the large first ring alone, with nothing chosen.
+  function returnToIntro() {
+    if (live.current.intro) return;
+    setSpinning(false);
+    setSelectedCore(null);
+    setSelectedMid(null);
+    setPicks([]);
+    setIntro(true);
+    introSV.set(true);
+    Haptics.selectionAsync().catch(() => {});
+    if (reduceMotion) introP.set(1);
+    else introP.set(withTiming(1, { duration: 420, easing: Easing.out(Easing.cubic) }));
+  }
+
   // ----- spinning -----
   const tick = useCallback(() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); }, []);
 
@@ -200,7 +214,8 @@ export default function EmotionWheelScreen() {
       return;
     }
     if (r >= R.coreIn && r <= R.coreOut) {
-      spinTo(Math.floor(mod(angle - rotation.get() + CORE_STEP / 2, 360) / CORE_STEP));
+      // Tapping the first ring while the others are open closes them and shows the first ring on its own.
+      returnToIntro();
       return;
     }
     if (busy || core === null || angle < -90 || angle > 90) return;
