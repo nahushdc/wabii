@@ -168,7 +168,7 @@ export default function EntrySavedScreen() {
 
   const diveDeeper = (
     <ActionButton
-      kind={suggestDeeper || logged ? 'primary' : 'secondary'}
+      kind={suggestDeeper ? 'primary' : 'secondary'}
       icon="message-circle"
       title="Dive deeper"
       subtitle={online ? 'Talk it through with Wabii' : 'Needs the internet'}
@@ -193,36 +193,31 @@ export default function EntrySavedScreen() {
   };
 
   const loggedCount = logged?.length ?? 0;
-  const logFeelings = (
-    <>
-      {logged && (
-        <View style={{ borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, marginBottom: 12, backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#E8E0D7' }}>
-          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#78716c', marginBottom: 8 }}>
-            {loggedCount === 1 ? 'Feeling logged' : 'Feelings logged'}
-          </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {logged.map(name => (
-              <View key={name} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: chipColor(name), borderRadius: 999, paddingLeft: 12, paddingRight: 6, paddingVertical: 5 }}>
-                <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#292524' }}>{name}</Text>
-                <Pressable onPress={() => removeFeeling(name)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${name}`}>
-                  <Feather name="x" size={15} color="#57534e" />
-                </Pressable>
-              </View>
-            ))}
-          </View>
+
+  // Logged feelings sit under the entry, above "What next?".
+  const loggedChips = logged ? (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
+      {logged.map(name => (
+        <View key={name} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: chipColor(name), borderRadius: 999, paddingLeft: 14, paddingRight: 8, paddingVertical: 7 }}>
+          <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#292524' }}>{name}</Text>
+          <Pressable onPress={() => removeFeeling(name)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${name}`}>
+            <Feather name="x" size={15} color="#57534e" />
+          </Pressable>
         </View>
-      )}
-      {loggedCount < MAX_FEELINGS && (
-        <ActionButton
-          kind={suggestDeeper || logged ? 'secondary' : 'primary'}
-          icon={logged ? 'plus' : 'smile'}
-          title={logged ? 'Add another feeling' : 'Name your emotions'}
-          subtitle={online ? 'Pick the word for what you feel' : 'Saved now, synced later'}
-          onPress={openWheel}
-        />
-      )}
-    </>
-  );
+      ))}
+    </View>
+  ) : null;
+
+  // The usual button, whether or not feelings are logged yet; gone only once an entry holds three.
+  const logFeelings = loggedCount < MAX_FEELINGS ? (
+    <ActionButton
+      kind={suggestDeeper ? 'secondary' : 'primary'}
+      icon="smile"
+      title="Name your emotions"
+      subtitle={online ? 'Pick the words for what you feel' : 'Saved now, synced later'}
+      onPress={openWheel}
+    />
+  ) : null;
 
   return (
     <WarmBackground>
@@ -242,6 +237,7 @@ export default function EntrySavedScreen() {
           {/* Top half: the start of what was written */}
           <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: 20 }}>
             <Text numberOfLines={5} style={{ fontFamily: 'Inter_400Regular', fontSize: 19, lineHeight: 30, color: '#292524' }}>{opening_text}</Text>
+            {loggedChips}
           </View>
 
           {/* Bottom half: the three choices */}
