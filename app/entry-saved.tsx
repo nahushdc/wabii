@@ -172,7 +172,7 @@ export default function EntrySavedScreen() {
       kind={suggestDeeper ? 'primary' : 'secondary'}
       icon="message-circle"
       title="Dive deeper"
-      subtitle={online ? 'Wabii has a question about this entry' : 'Needs the internet'}
+      subtitle={online ? 'Talk it through' : 'Needs the internet'}
       onPress={() => openOnceUploaded('chat')}
       dimmed={!online}
       busy={opening === 'chat'}
@@ -210,7 +210,7 @@ export default function EntrySavedScreen() {
       kind={suggestDeeper ? 'secondary' : 'primary'}
       icon="smile"
       title="Name your emotions"
-      subtitle={online ? 'Find the word that really fits' : 'Saved now, synced later'}
+      subtitle={online ? 'Tap on the emotion that feels closest to you now' : 'Saved now, synced later'}
       onPress={openWheel}
     />
   );
