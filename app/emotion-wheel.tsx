@@ -4,7 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { G, Path, Circle, Text as SvgText } from 'react-native-svg';
 import Animated, {
-  Easing, cancelAnimation, runOnJS, useAnimatedProps, useAnimatedReaction, useReducedMotion, useSharedValue, withDelay, withTiming,
+  Easing, cancelAnimation, runOnJS, useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
@@ -29,12 +29,12 @@ const RADII = { hub: 40, coreIn: 46, coreOut: 120, midIn: 124, midOut: 218, spec
 // is chosen it settles to the RADII above.
 const BIG = { hub: 56, coreIn: 66, coreOut: 222, ghost1In: 228, ghost1Out: 292, ghost2In: 298, ghost2Out: 336 };
 const MAX_PICKS = 3;
+// How far the ring turns for a given swipe, relative to the finger's own distance along the ring.
+const TURN_RATE = 1.5;
 const DONE_PILL = '#2B2440';
 const HUB_BORDER = '#CFC7BA';
 const CORE_COUNT = EMOTION_CORES.length;
 const CORE_STEP = 360 / CORE_COUNT;
-
-const AnimatedG = Animated.createAnimatedComponent(G);
 
 function point(cx: number, cy: number, r: number, deg: number) {
   const t = (deg * Math.PI) / 180;
@@ -59,19 +59,22 @@ function coreIndexAt(rotation: number) {
   return (((Math.round(-rotation / CORE_STEP) % CORE_COUNT) + CORE_COUNT) % CORE_COUNT);
 }
 
-// A segment that fades and grows out from the centre of the wheel when it appears.
-function GrowIn({ delay, cx, cy, instant, children }: { delay: number; cx: number; cy: number; instant: boolean; children: React.ReactNode }) {
+// A whole ring of segments that fades and grows out from the centre of the wheel when it appears.
+function GrowGroup({ delay, cx, cy, width, height, instant, children }: { delay: number; cx: number; cy: number; width: number; height: number; instant: boolean; children: React.ReactNode }) {
   const progress = useSharedValue(instant ? 1 : 0);
   useEffect(() => {
     if (!instant) progress.set(withDelay(delay, withTiming(1, { duration: 260, easing: Easing.out(Easing.cubic) })));
   }, [delay, instant, progress]);
-  const animatedProps = useAnimatedProps(() => ({
+  const style = useAnimatedStyle(() => ({
     opacity: progress.value,
-    scale: 0.88 + 0.12 * progress.value,
-    originX: cx,
-    originY: cy,
+    transform: [{ scale: 0.88 + 0.12 * progress.value }],
+    transformOrigin: [cx, cy, 0],
   }));
-  return <AnimatedG animatedProps={animatedProps}>{children}</AnimatedG>;
+  return (
+    <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, left: 0, width, height }, style]}>
+      <Svg width={width} height={height}>{children}</Svg>
+    </Animated.View>
+  );
 }
 
 export default function EmotionWheelScreen() {
@@ -256,7 +259,7 @@ export default function EmotionWheelScreen() {
     })
     .onUpdate(event => {
       if (!dragging.get()) return;
-      rotation.set(startRotation.get() + (event.translationY / startRadius.get()) * (180 / Math.PI));
+      rotation.set(startRotation.get() + (event.translationY / startRadius.get()) * (180 / Math.PI) * TURN_RATE);
     })
     .onEnd(event => {
       if (!dragging.get()) return;
@@ -284,12 +287,19 @@ export default function EmotionWheelScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instant, bigMidR, normalMidR, finishSpin, callTap]);
 
-  const coreProps = useAnimatedProps(() => ({ rotation: rotation.value, originX: cx, originY: cy }));
+  // The turning rings are plain views moved by animated styles, which update on every frame of the swipe.
+  const origin: [number, number, number] = [cx, cy, 0];
+  // The turning surface is a square centred on the wheel's centre, so the half of the ring that is
+  // off the left edge of the screen exists too and swings into view as the ring turns.
+  const rotateStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.value}deg` }] }));
+  const spinBox = (r: number) => ({ position: 'absolute', left: cx - r - 2, top: cy - r - 2, width: 2 * r + 4, height: 2 * r + 4 }) as const;
+  const spinView = (r: number) => `${cx - r - 2} ${cy - r - 2} ${2 * r + 4} ${2 * r + 4}`;
   // Large ring settles into the normal one: it shrinks and fades as the normal ring grows in.
   const settle = R.coreOut / RB.coreOut;
-  const bigLayerProps = useAnimatedProps(() => ({ opacity: Math.min(1, introP.value * 1.6), scale: settle + (1 - settle) * introP.value, originX: cx, originY: cy }));
-  const normalLayerProps = useAnimatedProps(() => ({ opacity: 1 - introP.value, scale: 1 + (1 / settle - 1) * introP.value, originX: cx, originY: cy }));
-  const ghostProps = useAnimatedProps(() => ({ opacity: introP.value }));
+  const bigLayerStyle = useAnimatedStyle(() => ({ opacity: Math.min(1, introP.value * 1.6), transform: [{ scale: settle + (1 - settle) * introP.value }], transformOrigin: origin }));
+  const normalLayerStyle = useAnimatedStyle(() => ({ opacity: 1 - introP.value, transform: [{ scale: 1 + (1 / settle - 1) * introP.value }], transformOrigin: origin }));
+  const ghostStyle = useAnimatedStyle(() => ({ opacity: introP.value }));
+  const fill = { position: 'absolute', top: 0, left: 0, width, height } as const;
 
   // ----- geometry, built once per screen size -----
   const corePaths = useMemo(() => EMOTION_CORES.map((_, i) => ({
@@ -389,18 +399,20 @@ export default function EmotionWheelScreen() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: WHEEL_BACKGROUND }}>
-      <Svg width={width} height={height} style={{ position: 'absolute', top: 0, left: 0 }}>
-        {/* First open only: two empty rings beyond the large core ring */}
-        {(intro || justLeftIntro.current) && (
-          <AnimatedG animatedProps={ghostProps}>
+      {/* First open only: two empty rings beyond the large core ring */}
+      {(intro || justLeftIntro.current) && (
+        <Animated.View pointerEvents="none" style={[fill, ghostStyle]}>
+          <Svg width={width} height={height}>
             <Path d={ghost2} fill="#F4EFE6" stroke="#E9E1D4" strokeWidth={1.5} />
             <Path d={ghost1} fill="#F1EBE1" stroke="#E6DDCF" strokeWidth={1.5} />
-          </AnimatedG>
-        )}
+          </Svg>
+        </Animated.View>
+      )}
 
-        {/* The large core ring (first open); it spins, and fades as it settles */}
-        <AnimatedG animatedProps={bigLayerProps}>
-          <AnimatedG animatedProps={coreProps}>
+      {/* The large core ring (first open); it spins, and fades as it settles */}
+      <Animated.View pointerEvents="none" style={[fill, bigLayerStyle]}>
+        <Animated.View style={[spinBox(RB.coreOut), rotateStyle]}>
+          <Svg width={2 * RB.coreOut + 4} height={2 * RB.coreOut + 4} viewBox={spinView(RB.coreOut)}>
             {corePathsBig.map((c, i) => {
               const coreDef = EMOTION_CORES[i];
               const on = selectedCore === i;
@@ -413,14 +425,18 @@ export default function EmotionWheelScreen() {
                 </G>
               );
             })}
-          </AnimatedG>
+          </Svg>
+        </Animated.View>
+        <Svg width={width} height={height} style={fill}>
           <Circle cx={cx} cy={cy} r={RB.hub} fill="#FFFFFF" stroke={HUB_BORDER} strokeWidth={1.5} />
           <Circle cx={cx} cy={cy} r={5.6 * bigS} fill={INK} />
-        </AnimatedG>
+        </Svg>
+      </Animated.View>
 
-        {/* The normal core ring (once a feeling is chosen); it spins */}
-        <AnimatedG animatedProps={normalLayerProps}>
-          <AnimatedG animatedProps={coreProps}>
+      {/* The normal core ring (once a feeling is chosen); it spins */}
+      <Animated.View pointerEvents="none" style={[fill, normalLayerStyle]}>
+        <Animated.View style={[spinBox(R.coreOut), rotateStyle]}>
+          <Svg width={2 * R.coreOut + 4} height={2 * R.coreOut + 4} viewBox={spinView(R.coreOut)}>
             {corePaths
               .map((c, i) => ({ ...c, i }))
               .sort((a, b) => Number(a.i === selectedCore) - Number(b.i === selectedCore))
@@ -437,47 +453,57 @@ export default function EmotionWheelScreen() {
                   </G>
                 );
               })}
-          </AnimatedG>
+          </Svg>
+        </Animated.View>
+        <Svg width={width} height={height} style={fill}>
           <Circle cx={cx} cy={cy} r={R.hub} fill="#FFFFFF" stroke={HUB_BORDER} strokeWidth={1.5} />
           <Circle cx={cx} cy={cy} r={4 * s} fill={INK} />
-        </AnimatedG>
+        </Svg>
+      </Animated.View>
 
-        {/* Kinds of the chosen feeling */}
-        {core && !spinning && midPaths
-          .map((m, j) => ({ ...m, j }))
-          .sort((a, b) => Number(a.j === selectedMid) - Number(b.j === selectedMid))
-          .map(({ d, label, angle, j }) => {
-            const on = selectedMid === j;
-            const mid = core.mids[j];
-            return (
-              <GrowIn key={`${core.id}-${mid.id}`} delay={j * 25 + (justLeftIntro.current ? 200 : 0)} cx={cx} cy={cy} instant={instant}>
-                <Path d={d} fill={on ? core.color : tint(core.color, 0.55)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} />
-                <SvgText x={label[0]} y={label[1] + 4} fontSize={12} fontWeight="500" fill={INK} textAnchor="middle" transform={`rotate(${angle} ${label[0]} ${label[1]})`}>
-                  {mid.label}
-                </SvgText>
-              </GrowIn>
-            );
-          })}
+      {/* Kinds of the chosen feeling */}
+      {core && !spinning && (
+        <GrowGroup key={core.id} delay={justLeftIntro.current ? 200 : 0} cx={cx} cy={cy} width={width} height={height} instant={instant}>
+          {midPaths
+            .map((m, j) => ({ ...m, j }))
+            .sort((a, b) => Number(a.j === selectedMid) - Number(b.j === selectedMid))
+            .map(({ d, label, angle, j }) => {
+              const on = selectedMid === j;
+              const mid = core.mids[j];
+              return (
+                <G key={`${core.id}-${mid.id}`}>
+                  <Path d={d} fill={on ? core.color : tint(core.color, 0.55)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} />
+                  <SvgText x={label[0]} y={label[1] + 4} fontSize={12} fontWeight="500" fill={INK} textAnchor="middle" transform={`rotate(${angle} ${label[0]} ${label[1]})`}>
+                    {mid.label}
+                  </SvgText>
+                </G>
+              );
+            })}
+        </GrowGroup>
+      )}
 
-        {/* Words for the chosen kind */}
-        {core && selectedMid !== null && !spinning && specificPaths
-          .map((path, k) => ({ ...path, k }))
-          .sort((a, b) => Number(isPicked(core.id, core.mids[selectedMid].id, core.mids[selectedMid].words[a.k].id)) - Number(isPicked(core.id, core.mids[selectedMid].id, core.mids[selectedMid].words[b.k].id)))
-          .map(({ d, label, angle, k }) => {
-          const mid = core.mids[selectedMid];
-          const word = mid.words[k];
-          const on = isPicked(core.id, mid.id, word.id);
-          const dimmed = !on && picks.length >= MAX_PICKS;
-          return (
-            <GrowIn key={`${core.id}-${mid.id}-${word.id}`} delay={k * 25} cx={cx} cy={cy} instant={instant}>
-              <Path d={d} fill={on ? core.color : tint(core.color, 0.75)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} opacity={dimmed ? 0.5 : 1} />
-              <SvgText x={label[0]} y={label[1] + 4.5} fontSize={13} fontWeight="500" fill={INK} textAnchor="middle" opacity={dimmed ? 0.5 : 1} transform={`rotate(${angle} ${label[0]} ${label[1]})`}>
-                {word.label}
-              </SvgText>
-            </GrowIn>
-          );
-        })}
-      </Svg>
+      {/* Words for the chosen kind */}
+      {core && selectedMid !== null && !spinning && (
+        <GrowGroup key={`${core.id}-${core.mids[selectedMid].id}`} delay={0} cx={cx} cy={cy} width={width} height={height} instant={instant}>
+          {specificPaths
+            .map((path, k) => ({ ...path, k }))
+            .sort((a, b) => Number(isPicked(core.id, core.mids[selectedMid].id, core.mids[selectedMid].words[a.k].id)) - Number(isPicked(core.id, core.mids[selectedMid].id, core.mids[selectedMid].words[b.k].id)))
+            .map(({ d, label, angle, k }) => {
+              const mid = core.mids[selectedMid];
+              const word = mid.words[k];
+              const on = isPicked(core.id, mid.id, word.id);
+              const dimmed = !on && picks.length >= MAX_PICKS;
+              return (
+                <G key={`${core.id}-${mid.id}-${word.id}`}>
+                  <Path d={d} fill={on ? core.color : tint(core.color, 0.75)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} opacity={dimmed ? 0.5 : 1} />
+                  <SvgText x={label[0]} y={label[1] + 4.5} fontSize={13} fontWeight="500" fill={INK} textAnchor="middle" opacity={dimmed ? 0.5 : 1} transform={`rotate(${angle} ${label[0]} ${label[1]})`}>
+                    {word.label}
+                  </SvgText>
+                </G>
+              );
+            })}
+        </GrowGroup>
+      )}
 
       {/* A quiet nudge that the wheel turns: two small chevrons, first open only */}
       {intro && (
