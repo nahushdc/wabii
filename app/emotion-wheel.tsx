@@ -245,6 +245,11 @@ export default function EmotionWheelScreen() {
   const startRotation = useSharedValue(0);
   const startRadius = useSharedValue(0);
   const dragging = useSharedValue(false);
+  // The edge of the outermost open ring. Once rings beyond the first are open, a swipe that starts past
+  // this edge is ignored, so touching empty space never hides or closes them.
+  const outerEdge = useSharedValue(0);
+  const openOuter = selectedCore === null ? 0 : selectedMid !== null ? R.specOut : R.midOut;
+  useEffect(() => { outerEdge.set(openOuter + 10); }, [openOuter, outerEdge]);
   const instant = reduceMotion;
   // How far a swipe turns the wheel: the distance for a quarter of a segment
   // scales with the ring's middle radius, so the large ring turns more slowly.
@@ -260,7 +265,9 @@ export default function EmotionWheelScreen() {
     .minDistance(8)
     .activeOffsetY([-8, 8])
     .failOffsetX([-30, 30])
-    .onBegin(() => {
+    .onBegin(event => {
+      const outside = !introSV.get() && outerEdge.get() > 0 && Math.hypot(event.x - cx, event.y - cy) > outerEdge.get();
+      if (outside) { dragging.set(false); return; }
       cancelAnimation(rotation);
       startRotation.set(rotation.get());
       startRadius.set(introSV.get() ? bigMidR : normalMidR);
@@ -268,7 +275,7 @@ export default function EmotionWheelScreen() {
     })
     .onStart(() => {
       // Nothing is hidden while the first ring is up, so skip the re-render that would rebuild the gesture mid-swipe.
-      if (!introSV.get()) runOnJS(setSpinning)(true);
+      if (!introSV.get() && dragging.get()) runOnJS(setSpinning)(true);
     })
     .onUpdate(event => {
       if (!dragging.get()) return;
@@ -298,7 +305,7 @@ export default function EmotionWheelScreen() {
 
   return Gesture.Race(pan, tap);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instant, bigMidR, normalMidR, finishSpin, callTap]);
+  }, [instant, bigMidR, normalMidR, finishSpin, callTap, cy]);
 
   // The turning rings are plain views moved by animated styles, which update on every frame of the swipe.
   const origin: [number, number, number] = [cx, cy, 0];
