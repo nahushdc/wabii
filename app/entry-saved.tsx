@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -76,6 +76,7 @@ function ActionPlaceholder() {
 
 export default function EntrySavedScreen() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const entry = useRef(getLastSavedEntry()).current;
 
   const [online, setOnline] = useState(true);
@@ -194,15 +195,22 @@ export default function EntrySavedScreen() {
 
   const loggedCount = logged?.length ?? 0;
 
-  // Logged feelings sit under the entry, above "What next?".
+  // Logged feelings sit under the entry, above "What next?", as square tiles three to a row.
+  const GAP = 10;
+  const tile = (width - 48 - GAP * 2) / 3;
   const loggedChips = logged ? (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP, marginTop: 20 }}>
       {logged.map(name => (
-        <View key={name} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: chipColor(name), borderRadius: 999, paddingLeft: 14, paddingRight: 8, paddingVertical: 7 }}>
-          <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 14, color: '#292524' }}>{name}</Text>
-          <Pressable onPress={() => removeFeeling(name)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Remove ${name}`}>
-            <Feather name="x" size={15} color="#57534e" />
+        <View key={name} style={{ width: tile, height: tile, borderRadius: 18, backgroundColor: chipColor(name), padding: 10, justifyContent: 'flex-end' }}>
+          <Pressable
+            onPress={() => removeFeeling(name)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${name}`}
+            style={{ position: 'absolute', top: 8, right: 8 }}>
+            <Feather name="x" size={16} color="#57534e" />
           </Pressable>
+          <Text numberOfLines={/[\s-]/.test(name) ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, lineHeight: 20, color: '#292524' }}>{name}</Text>
         </View>
       ))}
     </View>
