@@ -413,7 +413,7 @@ export default function EmotionWheelScreen() {
           <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back" hitSlop={10}>
             <Feather name="arrow-left" size={22} color={INK} />
           </Pressable>
-          <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>How are you feeling?</Text>
+          <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>Notice what's here</Text>
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 120 }}>
           {EMOTION_CORES.map(c => c.mids.map(m => m.words.map(w => {
@@ -433,7 +433,7 @@ export default function EmotionWheelScreen() {
             );
           })))}
         </ScrollView>
-        {canSave && <DonePill picks={picks} onPress={save} bottom={Math.max(28, insets.bottom + 8)} />}
+        {canSave && <SelectionBar pick={picks[0]} onPress={save} bottom={Math.max(20, insets.bottom + 8)} />}
       </View>
     );
   }
@@ -565,23 +565,10 @@ export default function EmotionWheelScreen() {
         <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back" hitSlop={12} style={{ paddingTop: 4 }}>
           <Feather name="arrow-left" size={22} color={INK} />
         </Pressable>
-        <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>How are you feeling?</Text>
+        <Text accessibilityRole="header" style={{ flex: 1, fontFamily: headingFont, fontSize: 26, lineHeight: 32, fontWeight: '500', color: INK }}>Notice what's here</Text>
       </View>
 
-      {/* A short meaning of the chosen word, above the save pill */}
-      {picks[0] && meaningFor(picks[0]) !== '' && (
-        <View
-          pointerEvents="none"
-          accessibilityLiveRegion="polite"
-          style={{ position: 'absolute', right: 20, bottom: Math.max(28, insets.bottom + 8) + 58, maxWidth: Math.min(width * 0.62, 280), backgroundColor: '#FFFFFF', borderRadius: 16, paddingVertical: 10, paddingHorizontal: 14 }}>
-          <Text style={{ fontSize: 14, lineHeight: 20, color: INK }}>
-            <Text style={{ fontWeight: '700' }}>{tagNameFor(picks[0])}</Text>
-            {`\n${meaningFor(picks[0])}`}
-          </Text>
-        </View>
-      )}
-
-      {canSave && <DonePill picks={picks} onPress={save} bottom={Math.max(28, insets.bottom + 8)} />}
+      {canSave && <SelectionBar pick={picks[0]} onPress={save} bottom={Math.max(20, insets.bottom + 8)} />}
       </Animated.View>
 
       {/* On save: the chosen feeling lifts off as a chip while the wheel folds away */}
@@ -596,23 +583,23 @@ export default function EmotionWheelScreen() {
   );
 }
 
-// The dark pill at the bottom right: a dot in each picked feeling's colour, then a check.
-function DonePill({ picks, onPress, bottom }: { picks: EmotionPick[]; onPress: () => void; bottom: number }) {
+// One bar along the bottom once a word is chosen: the word, its short meaning, and a tick that saves it.
+function SelectionBar({ pick, onPress, bottom }: { pick: EmotionPick; onPress: () => void; bottom: number }) {
+  const name = tagNameFor(pick);
+  const meaning = meaningFor(pick);
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Save ${picks.map(tagNameFor).join(', ')}`}
-      style={{ position: 'absolute', right: 20, bottom }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: DONE_PILL, borderRadius: 999, paddingVertical: 12, paddingHorizontal: 16 }}>
-        {picks.map(p => (
-          <View key={`${p.midId}-${p.wordId}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: EMOTION_CORES.find(c => c.id === p.coreId)?.color }} />
-            <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>{tagNameFor(p)}</Text>
-          </View>
-        ))}
-        <Feather name="check" size={18} color="#FFFFFF" style={{ marginLeft: 4 }} />
+    <View
+      accessibilityLiveRegion="polite"
+      style={{ position: 'absolute', left: 12, right: 12, bottom, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFFFFF', borderWidth: 0.5, borderColor: '#E6DDCF', borderRadius: 18, paddingVertical: 10, paddingLeft: 16, paddingRight: 10 }}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: 15, fontWeight: '700', color: INK }}>{name}</Text>
+        {meaning !== '' && <Text style={{ fontSize: 13, lineHeight: 18, color: '#57534e', marginTop: 1 }}>{meaning}</Text>}
       </View>
-    </Pressable>
+      <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Save ${name}`} hitSlop={6}>
+        <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: DONE_PILL, alignItems: 'center', justifyContent: 'center' }}>
+          <Feather name="check" size={22} color="#FFFFFF" />
+        </View>
+      </Pressable>
+    </View>
   );
 }
