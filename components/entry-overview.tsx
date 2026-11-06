@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { FadeIn } from 'react-native-reanimated';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { posthog } from '@/lib/posthog';
@@ -17,7 +16,6 @@ const MAX_FEELINGS = 3; // per entry
 const PREVIEW_LINES = 5;
 // How long the screen waits to learn which step to suggest first before it
 // just shows the usual order.
-const CHECK_TIMEOUT_MS = 3000;
 
 type Shown = { content: string; createdAt: string };
 
@@ -32,19 +30,6 @@ function whenText(iso: string) {
   const day = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   return `${day}, ${time}`;
-}
-
-// Whether this entry shows pain or something unresolved, so a conversation is
-// worth suggesting first. Null when it can't be told, and the usual order is shown.
-async function checkDepth(content: string): Promise<boolean | null> {
-  try {
-    const request = supabase.functions.invoke('entry-check', { body: { content } })
-      .then(({ data, error }) => (error || typeof data?.deeper !== 'boolean' ? null : data.deeper as boolean));
-    const timeout = new Promise<null>(resolve => setTimeout(() => resolve(null), CHECK_TIMEOUT_MS));
-    return await Promise.race([request, timeout]);
-  } catch {
-    return null;
-  }
 }
 
 // The entry as it is now: waiting on the phone, on the server, or in the copy kept for offline use.
@@ -98,10 +83,6 @@ function ActionButton({ kind, icon, title, subtitle, onPress, dimmed, busy }: {
   );
 }
 
-function ActionPlaceholder() {
-  return <View style={{ height: 70, borderRadius: 18, backgroundColor: '#EBE3D6', marginBottom: 12 }} />;
-}
-
 // One screen for an entry: right after saving and when opening an older one.
 // Shows the start of the entry, its feelings, and what to do next.
 export function EntryOverview({ entryId, fromSave }: { entryId: string; fromSave: boolean }) {
@@ -117,9 +98,6 @@ export function EntryOverview({ entryId, fromSave }: { entryId: string; fromSave
 
   const [online, setOnline] = useState(true);
   const [checked, setChecked] = useState(false); // whether the connection has been tested yet
-  // undefined: not asked yet or waiting; true: suggest a conversation first; false or null: usual order
-  const [deeper, setDeeper] = useState<boolean | null | undefined>(undefined);
-  const askedForCheck = useRef(false);
 
   const [logged, setLogged] = useState<string[] | null>(null);
 
@@ -154,13 +132,6 @@ export function EntryOverview({ entryId, fromSave }: { entryId: string; fromSave
     return () => { alive = false; };
   }, [entryId]));
 
-  // Just saved: learn which step to suggest first, once there is a connection.
-  useEffect(() => {
-    if (!fromSave || !shown || !checked || !online || askedForCheck.current) return;
-    askedForCheck.current = true;
-    checkDepth(shown.content).then(setDeeper);
-  }, [fromSave, shown, checked, online]);
-
   const goBack = () => {
     if (fromSave) router.replace('/(tabs)');
     else if (router.canGoBack()) router.back();
@@ -187,10 +158,6 @@ export function EntryOverview({ entryId, fromSave }: { entryId: string; fromSave
   }
 
   const text = openingOf(shown.content);
-  // Straight after saving, the buttons wait a moment for the answer when there is a
-  // connection; offline, or on an older entry, there is nothing to wait for.
-  const deciding = fromSave && (!checked || (online && deeper === undefined));
-  const suggestDeeper = fromSave && online && deeper === true;
 
   // Chat and the editor read the entry from the server, so it has to have reached it first.
   async function openOnceUploaded(kind: 'chat' | 'edit') {
@@ -249,7 +216,7 @@ export function EntryOverview({ entryId, fromSave }: { entryId: string; fromSave
 
   const diveDeeper = (
     <ActionButton
-      kind={suggestDeeper ? 'primary' : 'secondary'}
+      kind="secondary"
       icon="message-circle"
       title="Dive deeper"
       subtitle={online ? 'Talk it through' : 'Needs the internet'}
@@ -286,7 +253,7 @@ export function EntryOverview({ entryId, fromSave }: { entryId: string; fromSave
   // The usual button, always there. Once an entry holds three feelings it explains instead of opening the wheel.
   const logFeelings = (
     <ActionButton
-      kind={fromSave && !suggestDeeper ? 'primary' : 'secondary'}
+      kind="secondary"
       icon="smile"
       title="Name your emotions"
       subtitle={online ? 'Tap on the emotion that feels closest to you now' : 'Saved now, synced later'}
@@ -326,16 +293,8 @@ export function EntryOverview({ entryId, fromSave }: { entryId: string; fromSave
         {/* Bottom half: the choices */}
         <View style={{ flex: 1, paddingHorizontal: 24, justifyContent: 'flex-end', paddingBottom: insets.bottom + 24 }}>
           {label('What next?', { marginBottom: 12 })}
-          {deciding ? (
-            <>
-              <ActionPlaceholder />
-              <ActionPlaceholder />
-            </>
-          ) : (
-            <Animated.View entering={FadeIn.duration(160)}>
-              {suggestDeeper ? <>{diveDeeper}{logFeelings}</> : <>{logFeelings}{diveDeeper}</>}
-            </Animated.View>
-          )}
+          {logFeelings}
+          {diveDeeper}
           {!!notice && (
             <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12.5, color: '#C2410C', marginTop: -4, marginBottom: 10 }}>{notice}</Text>
           )}
