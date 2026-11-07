@@ -30,6 +30,8 @@ const RADII = { hub: 40, coreIn: 46, coreOut: 120, midIn: 124, midOut: 218, spec
 const BIG = { hub: 56, coreIn: 66, coreOut: 222, ghost1In: 228, ghost1Out: 292, ghost2In: 298, ghost2Out: 336 };
 // One feeling is added at a time; an entry can hold three in all.
 const MAX_FEELINGS = 3;
+// The three words of the chosen feeling are spread over this many degrees, centred on the middle line.
+const WORD_ARC = 90;
 // How far the ring turns for a given swipe, relative to the finger's own distance along the ring.
 const TURN_RATE = 1.5;
 const DONE_PILL = '#2B2440';
@@ -61,7 +63,8 @@ function coreIndexAt(rotation: number) {
 }
 
 // A whole ring of segments that fades and grows out from the centre of the wheel when it appears.
-function GrowGroup({ delay, cx, cy, width, height, instant, children }: { delay: number; cx: number; cy: number; width: number; height: number; instant: boolean; children: React.ReactNode }) {
+// With `spin`, the ring is drawn on a turning disc (as the first ring is) so it can be rotated to a new position.
+function GrowGroup({ delay, cx, cy, width, height, instant, spin, children }: { delay: number; cx: number; cy: number; width: number; height: number; instant: boolean; spin?: { r: number; style: object }; children: React.ReactNode }) {
   const progress = useSharedValue(instant ? 1 : 0);
   useEffect(() => {
     if (!instant) progress.set(withDelay(delay, withTiming(1, { duration: 260, easing: Easing.out(Easing.cubic) })));
@@ -73,7 +76,13 @@ function GrowGroup({ delay, cx, cy, width, height, instant, children }: { delay:
   }));
   return (
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, left: 0, width, height }, style]}>
-      <Svg width={width} height={height}>{children}</Svg>
+      {spin ? (
+        <Animated.View style={[{ position: 'absolute', left: cx - spin.r - 2, top: cy - spin.r - 2, width: 2 * spin.r + 4, height: 2 * spin.r + 4 }, spin.style]}>
+          <Svg width={2 * spin.r + 4} height={2 * spin.r + 4} viewBox={`${cx - spin.r - 2} ${cy - spin.r - 2} ${2 * spin.r + 4} ${2 * spin.r + 4}`}>{children}</Svg>
+        </Animated.View>
+      ) : (
+        <Svg width={width} height={height}>{children}</Svg>
+      )}
     </Animated.View>
   );
 }
@@ -97,6 +106,9 @@ export default function EmotionWheelScreen() {
   const [selectedCore, setSelectedCore] = useState<number | null>(null);
   const [selectedMid, setSelectedMid] = useState<number | null>(null);
   const [spinning, setSpinning] = useState(false);
+  // True while the second ring turns to bring the tapped feeling to the middle.
+  const [midTurning, setMidTurning] = useState(false);
+  const midRotation = useSharedValue(0);
   const [picks, setPicks] = useState<EmotionPick[]>([]);
   const [initialNames, setInitialNames] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -116,8 +128,13 @@ export default function EmotionWheelScreen() {
   }), [bigS]);
 
   // Latest values for the tap handler, which runs from a gesture callback.
-  const live = useRef({ selectedCore, selectedMid, spinning, picks, intro, logged: initialNames });
-  live.current = { selectedCore, selectedMid, spinning, picks, intro, logged: initialNames };
+  const live = useRef({ selectedCore, selectedMid, spinning, midTurning, picks, intro, logged: initialNames });
+  live.current = { selectedCore, selectedMid, spinning, midTurning, picks, intro, logged: initialNames };
+
+  // With no feeling opened, the second ring rests in its first position.
+  useEffect(() => {
+    if (selectedMid === null) { cancelAnimation(midRotation); midRotation.set(0); setMidTurning(false); }
+  }, [selectedMid, midRotation]);
 
   useEffect(() => {
     AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader);
@@ -199,9 +216,27 @@ export default function EmotionWheelScreen() {
     else rotation.set(withTiming(target, { duration: 550, easing: Easing.bezier(0.2, 0.8, 0.2, 1) }));
   }
 
+  // Turns the second ring the short way round so the chosen feeling sits level with the centre of the wheel.
+  // The ring repeats every half turn, so the pieces leaving the top come back in at the bottom.
+  function turnMidTo(index: number, count: number) {
+    const span = 180 / count;
+    const target = 90 - (index + 0.5) * span;
+    const current = midRotation.get();
+    const next = current + (mod(target - current + 90, 180) - 90);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    cancelAnimation(midRotation);
+    if (reduceMotion) { midRotation.set(next); setMidTurning(false); return; }
+    setMidTurning(true);
+    midRotation.set(withTiming(next, { duration: 450, easing: Easing.bezier(0.2, 0.8, 0.2, 1) }, finished => {
+      if (finished) runOnJS(setMidTurning)(false);
+    }));
+    setTimeout(() => setMidTurning(false), 800);
+  }
+
   // ----- taps -----
   function handleTap(x: number, y: number) {
-    const { selectedCore: core, selectedMid: mid, spinning: busy, picks: current, intro: first } = live.current;
+    const { selectedCore: core, selectedMid: mid, spinning, midTurning: turning, picks: current, intro: first } = live.current;
+    const busy = spinning || turning;
     const dx = x - cx;
     const dy = y - cy;
     const r = Math.hypot(dx, dy);
@@ -222,15 +257,17 @@ export default function EmotionWheelScreen() {
     const mids = EMOTION_CORES[core].mids;
 
     if (r >= R.midIn && r <= R.midOut) {
-      const index = Math.min(mids.length - 1, Math.floor((angle + 90) / (180 / mids.length)));
+      // Where the tap lands on the turning ring, which repeats every half turn.
+      const index = Math.min(mids.length - 1, Math.floor(mod(angle - midRotation.get() + 90, 180) / (180 / mids.length)));
+      if (index === mid) return; // already in the middle
       setSelectedMid(index);
+      turnMidTo(index, mids.length);
       return;
     }
     if (mid !== null && r >= R.specIn && r <= R.specOut) {
-      const span = 180 / mids.length;
-      const start = -90 + mid * span;
-      const slot = Math.min(2, Math.floor((angle - start) / (span / 3)));
-      if (angle < start || angle > start + span) return;
+      // The three words are spread over a wider arc, centred on the middle line.
+      if (angle < -WORD_ARC / 2 || angle > WORD_ARC / 2) return;
+      const slot = Math.min(2, Math.floor((angle + WORD_ARC / 2) / (WORD_ARC / 3)));
       const word = mids[mid].words[slot];
       const pick: EmotionPick = { coreId: EMOTION_CORES[core].id, midId: mids[mid].id, wordId: word.id };
       const has = current.some(p => p.wordId === pick.wordId && p.midId === pick.midId && p.coreId === pick.coreId);
@@ -312,6 +349,7 @@ export default function EmotionWheelScreen() {
   // The turning surface is a square centred on the wheel's centre, so the half of the ring that is
   // off the left edge of the screen exists too and swings into view as the ring turns.
   const rotateStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.value}deg` }] }));
+  const midRotateStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${midRotation.value}deg` }] }));
   const spinBox = (r: number) => ({ position: 'absolute', left: cx - r - 2, top: cy - r - 2, width: 2 * r + 4, height: 2 * r + 4 }) as const;
   const spinView = (r: number) => `${cx - r - 2} ${cy - r - 2} ${2 * r + 4} ${2 * r + 4}`;
   // Large ring settles into the normal one: it shrinks and fades as the normal ring grows in.
@@ -339,20 +377,19 @@ export default function EmotionWheelScreen() {
     if (selectedCore === null) return [];
     const mids = EMOTION_CORES[selectedCore].mids;
     const span = 180 / mids.length;
-    return mids.map((m, j) => {
-      const from = -90 + j * span;
-      return { d: sectorPath(cx, cy, R.midIn, R.midOut, from, from + span), label: point(cx, cy, (R.midIn + R.midOut) / 2, from + span / 2), angle: from + span / 2 };
+    // The ring is drawn twice round (180 degrees apart) so turning it never leaves a gap.
+    return [...mids, ...mids].map((m, idx) => {
+      const from = -90 + idx * span;
+      return { d: sectorPath(cx, cy, R.midIn, R.midOut, from, from + span), label: point(cx, cy, (R.midIn + R.midOut) / 2, from + span / 2), angle: from + span / 2, j: idx % mids.length };
     });
   }, [selectedCore, cy, R]);
 
   const specificPaths = useMemo(() => {
     if (selectedCore === null || selectedMid === null) return [];
-    const mids = EMOTION_CORES[selectedCore].mids;
-    const span = 180 / mids.length;
-    const start = -90 + selectedMid * span;
+    const start = -WORD_ARC / 2;
     return [0, 1, 2].map(k => {
-      const from = start + (k * span) / 3;
-      const to = from + span / 3;
+      const from = start + (k * WORD_ARC) / 3;
+      const to = from + WORD_ARC / 3;
       return { d: sectorPath(cx, cy, R.specIn, R.specOut, from, to), label: point(cx, cy, (R.specIn + R.specOut) / 2, (from + to) / 2), angle: (from + to) / 2 };
     });
   }, [selectedCore, selectedMid, cy, R]);
@@ -505,15 +542,15 @@ export default function EmotionWheelScreen() {
 
       {/* Kinds of the chosen feeling */}
       {core && !spinning && (
-        <GrowGroup key={core.id} delay={justLeftIntro.current ? 200 : 0} cx={cx} cy={cy} width={width} height={height} instant={instant}>
+        <GrowGroup key={core.id} delay={justLeftIntro.current ? 200 : 0} cx={cx} cy={cy} width={width} height={height} instant={instant} spin={{ r: R.midOut, style: midRotateStyle }}>
           {midPaths
-            .map((m, j) => ({ ...m, j }))
+            .map((m, idx) => ({ ...m, idx }))
             .sort((a, b) => Number(a.j === selectedMid) - Number(b.j === selectedMid))
-            .map(({ d, label, angle, j }) => {
+            .map(({ d, label, angle, j, idx }) => {
               const on = selectedMid === j;
               const mid = core.mids[j];
               return (
-                <G key={`${core.id}-${mid.id}`}>
+                <G key={`${core.id}-${mid.id}-${idx}`}>
                   <Path d={d} fill={on ? core.color : tint(core.color, 0.55)} stroke={on ? INK : WHEEL_BACKGROUND} strokeWidth={on ? 2.5 : 2} />
                   <SvgText x={label[0]} y={label[1] + 4} fontSize={12} fontWeight="500" fill={INK} textAnchor="middle" transform={`rotate(${angle} ${label[0]} ${label[1]})`}>
                     {mid.label}
@@ -525,7 +562,7 @@ export default function EmotionWheelScreen() {
       )}
 
       {/* Words for the chosen kind */}
-      {core && selectedMid !== null && !spinning && (
+      {core && selectedMid !== null && !spinning && !midTurning && (
         <GrowGroup key={`${core.id}-${core.mids[selectedMid].id}`} delay={0} cx={cx} cy={cy} width={width} height={height} instant={instant}>
           {specificPaths
             .map((path, k) => ({ ...path, k }))
