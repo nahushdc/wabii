@@ -131,10 +131,12 @@ export default function EmotionWheelScreen() {
   const live = useRef({ selectedCore, selectedMid, spinning, midTurning, picks, intro, logged: initialNames });
   live.current = { selectedCore, selectedMid, spinning, midTurning, picks, intro, logged: initialNames };
 
-  // With no feeling opened, the second ring rests in its first position.
+  // A new first-ring feeling (or the opening view) brings the second ring back to its first position.
   useEffect(() => {
-    if (selectedMid === null) { cancelAnimation(midRotation); midRotation.set(0); setMidTurning(false); }
-  }, [selectedMid, midRotation]);
+    cancelAnimation(midRotation);
+    midRotation.set(0);
+    setMidTurning(false);
+  }, [selectedCore, midRotation]);
 
   useEffect(() => {
     AccessibilityInfo.isScreenReaderEnabled().then(setScreenReader);
@@ -282,15 +284,24 @@ export default function EmotionWheelScreen() {
   const startRotation = useSharedValue(0);
   const startRadius = useSharedValue(0);
   const dragging = useSharedValue(false);
-  // The edge of the outermost open ring. Once rings beyond the first are open, a swipe that starts past
-  // this edge is ignored, so touching empty space never hides or closes them.
-  const outerEdge = useSharedValue(0);
-  const openOuter = selectedCore === null ? 0 : selectedMid !== null ? R.specOut : R.midOut;
-  useEffect(() => { outerEdge.set(openOuter + 10); }, [openOuter, outerEdge]);
+  // Whichever ring is active is the one a swipe turns: the first ring on the opening view, the second ring once it is open.
+  const ringTwoActive = useSharedValue(false);
+  const midSpan = useSharedValue(45);
+  const dragsMid = useSharedValue(false);
+  useEffect(() => {
+    ringTwoActive.set(!intro && selectedCore !== null);
+    midSpan.set(selectedCore !== null ? 180 / EMOTION_CORES[selectedCore].mids.length : 45);
+  }, [intro, selectedCore, ringTwoActive, midSpan]);
   const instant = reduceMotion;
   // How far a swipe turns the wheel: the distance for a quarter of a segment
   // scales with the ring's middle radius, so the large ring turns more slowly.
   const normalMidR = ((R.coreIn + R.coreOut) / 2);
+  const ringTwoMidR = (R.midIn + R.midOut) / 2;
+  const coreOutPx = R.coreOut;
+
+  // Scrolling the second ring: the words are put away while it moves, then it settles with a feeling in the middle.
+  const beginMidScroll = useCallback(() => { setMidTurning(true); setSelectedMid(null); }, []);
+  const endMidScroll = useCallback(() => { setMidTurning(false); }, []);
   const bigMidR = ((RB.coreIn + RB.coreOut) / 2);
 
   const handleTapRef = useRef(handleTap);
@@ -303,24 +314,60 @@ export default function EmotionWheelScreen() {
     .activeOffsetY([-8, 8])
     .failOffsetX([-30, 30])
     .onBegin(event => {
-      const outside = !introSV.get() && outerEdge.get() > 0 && Math.hypot(event.x - cx, event.y - cy) > outerEdge.get();
-      if (outside) { dragging.set(false); return; }
+      dragsMid.set(false);
+      if (!introSV.get() && ringTwoActive.get()) {
+        // Second ring open: a swipe on the first ring does nothing; anywhere else turns the second ring.
+        if (Math.hypot(event.x - cx, event.y - cy) <= coreOutPx) { dragging.set(false); return; }
+        dragsMid.set(true);
+        startRadius.set(ringTwoMidR);
+        dragging.set(true);
+        return;
+      }
       cancelAnimation(rotation);
       startRotation.set(rotation.get());
       startRadius.set(introSV.get() ? bigMidR : normalMidR);
       dragging.set(true);
     })
     .onStart(() => {
+      if (!dragging.get()) return;
+      if (dragsMid.get()) {
+        cancelAnimation(midRotation);
+        startRotation.set(midRotation.get());
+        runOnJS(beginMidScroll)();
+        return;
+      }
       // Nothing is hidden while the first ring is up, so skip the re-render that would rebuild the gesture mid-swipe.
-      if (!introSV.get() && dragging.get()) runOnJS(setSpinning)(true);
+      if (!introSV.get()) runOnJS(setSpinning)(true);
     })
     .onUpdate(event => {
       if (!dragging.get()) return;
-      rotation.set(startRotation.get() + (event.translationY / startRadius.get()) * (180 / Math.PI) * TURN_RATE);
+      const turn = (event.translationY / startRadius.get()) * (180 / Math.PI) * TURN_RATE;
+      if (dragsMid.get()) midRotation.set(startRotation.get() + turn);
+      else rotation.set(startRotation.get() + turn);
+    })
+    .onFinalize((_event, success) => {
+      // A swipe that was cancelled before it ended must not leave the second ring marked as moving.
+      if (!success && dragsMid.get()) runOnJS(endMidScroll)();
     })
     .onEnd(event => {
       if (!dragging.get()) return;
       dragging.set(false);
+      if (dragsMid.get()) {
+        // Settle with a feeling level with the middle of the wheel.
+        const step = midSpan.get();
+        const base = 90 - step / 2;
+        const projected = midRotation.get() + (event.velocityY / startRadius.get()) * (180 / Math.PI) * 0.12;
+        const target = base + Math.round((projected - base) / step) * step;
+        if (instant) {
+          midRotation.set(target);
+          runOnJS(endMidScroll)();
+        } else {
+          midRotation.set(withTiming(target, { duration: 450, easing: Easing.bezier(0.2, 0.8, 0.2, 1) }, finished => {
+            if (finished) runOnJS(endMidScroll)();
+          }));
+        }
+        return;
+      }
       const projected = rotation.get() + (event.velocityY / startRadius.get()) * (180 / Math.PI) * 0.12;
       const target = Math.round(projected / CORE_STEP) * CORE_STEP;
       const index = coreIndexAt(target);
@@ -342,7 +389,7 @@ export default function EmotionWheelScreen() {
 
   return Gesture.Race(pan, tap);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instant, bigMidR, normalMidR, finishSpin, callTap, cy]);
+  }, [instant, bigMidR, normalMidR, ringTwoMidR, coreOutPx, finishSpin, callTap, beginMidScroll, endMidScroll, cy]);
 
   // The turning rings are plain views moved by animated styles, which update on every frame of the swipe.
   const origin: [number, number, number] = [cx, cy, 0];
