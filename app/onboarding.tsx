@@ -29,13 +29,19 @@ const REASON_STARTERS = [
   'My therapist recommended journaling',
 ];
 
-type TimeAnswer = 'easy' | 'sometimes' | 'hard';
+type TimeAnswer = 'daily' | 'few_weekly' | 'weekly' | 'monthly' | 'rarely';
 
+// How often they sit with their own thoughts and feelings, most often first.
 const TIME_OPTIONS: { value: TimeAnswer; label: string }[] = [
-  { value: 'easy', label: 'Pretty easy, I make time' },
-  { value: 'sometimes', label: 'Sometimes, when I remember' },
-  { value: 'hard', label: 'Hard, life takes over' },
+  { value: 'daily', label: 'Every day' },
+  { value: 'few_weekly', label: 'A few times a week' },
+  { value: 'weekly', label: 'About once a week' },
+  { value: 'monthly', label: 'About once a month' },
+  { value: 'rarely', label: 'Rarely or never' },
 ];
+
+// Those who already do it most weeks get the "you've got a rhythm" screen; the rest get the reasons to start.
+const HAS_RHYTHM: TimeAnswer[] = ['daily', 'few_weekly'];
 
 const VALUE_PROPS = [
   { title: 'Get it out', description: 'Type it, talk it, or say it out loud.', chipBg: COLORS.primaryLight, haloBg: '#FBE3D3' },
@@ -447,11 +453,9 @@ export default function OnboardingScreen() {
           </Pressable>
           <View style={{ flex: 1, justifyContent: 'center' }}>
             <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 24, color: '#1c1917', lineHeight: 31, marginBottom: 8 }}>
-              How easy is it to make time for yourself?
+              How often do you sit with your own thoughts and feelings?
             </Text>
-            <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 14, color: '#78716c', lineHeight: 21, marginBottom: 24 }}>
-              Be honest. There's no wrong answer.
-            </Text>
+            <View style={{ height: 16 }} />
             {TIME_OPTIONS.map(opt => {
               const selected = timeAnswer === opt.value;
               return (
@@ -485,7 +489,7 @@ export default function OnboardingScreen() {
   }
 
   if (isInsightStep) {
-    const needsNudge = timeAnswer !== 'easy';
+    const needsNudge = !timeAnswer || !HAS_RHYTHM.includes(timeAnswer);
     return (
       <WarmBackground>
         <View style={{ flex: 1, paddingHorizontal: 28, paddingTop: 64, paddingBottom: 40 }}>
