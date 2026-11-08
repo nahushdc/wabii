@@ -1,12 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { View, Text, ScrollView, Pressable, ActivityIndicator, TextInput, Keyboard } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
 import { WarmBackground } from '@/components/warm-background';
-import { DigestInsightsPanel, hasInsights, type DigestInsights } from '@/components/digest-insights';
-import { BoldText } from '@/components/bold-text';
+import { type DigestInsights } from '@/components/digest-insights';
+import { MonthlyReportView } from '@/components/monthly-report-view';
+import { buildReport, computeMonthStats, loadFeelingCounts, loadMonthEntries, type FeelingCount, type InsightsWithReport, type MonthStats } from '@/lib/monthly-report';
+import { currentUserId, newEntryId, queueEntry, syncPendingEntries } from '@/lib/offline-entries';
 import { DigestAsk, type DigestAskHandle } from '@/components/digest-ask';
 import { posthog } from '@/lib/posthog';
 import { trackReflectionViewed } from '@/lib/analytics';
@@ -21,13 +23,7 @@ type MonthlyDigest = {
   insights: DigestInsights | null;
 };
 
-// Full-width bands alternate a colour and white down the page: lavender,
-// peach and sage take turns on the coloured ones.
-const WHITE = '#ffffff';
-const BAND_COLOURS = ['#EFE8FA', '#FDE6DB', '#E3EEDC'];
-function bandColour(index: number) {
-  return index % 2 === 0 ? BAND_COLOURS[(index / 2) % BAND_COLOURS.length] : WHITE;
-}
+const PAGE = '#F6EFE6';
 
 function formatMonth(dateStr: string) {
   const date = new Date(`${dateStr}T00:00:00`);
@@ -52,12 +48,6 @@ function parseReflectionSections(content: string): ReflectionSection[] {
   return sections;
 }
 
-function sectionStyle(title: string | null) {
-  if (title?.toLowerCase().includes('pattern')) return { icon: 'repeat' as const, color: '#6D4CAD', background: '#F3EDFC' };
-  if (title?.toLowerCase().includes('pursuit')) return { icon: 'compass' as const, color: '#C2410C', background: '#FDE6DB' };
-  return { icon: 'sun' as const, color: '#B07A37', background: '#FDF1D7' };
-}
-
 export default function MonthlyDigestScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [digest, setDigest] = useState<MonthlyDigest | null>(null);
@@ -68,6 +58,9 @@ export default function MonthlyDigestScreen() {
   const [feedbackComment, setFeedbackComment] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
   const askRef = useRef<DigestAskHandle>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const [stats, setStats] = useState<MonthStats | null>(null);
+  const [feelings, setFeelings] = useState<FeelingCount[]>([]);
   const insets = useSafeAreaInsets();
   // The words currently highlighted in the reflection, for "Ask about this".
   const [selection, setSelection] = useState<{ key: string; text: string } | null>(null);
@@ -109,6 +102,48 @@ export default function MonthlyDigestScreen() {
     }
     fetchDigest();
   }, [id]);
+
+  // The numbers come from the person's own entries for that month, so they are
+  // right for older reflections too. If they cannot be loaded the rest still shows.
+  useEffect(() => {
+    if (!digest) return;
+    let cancelled = false;
+    (async () => {
+      const entries = await loadMonthEntries(digest.month_start);
+      if (cancelled) return;
+      setStats(computeMonthStats(digest.month_start, entries));
+      const counts = await loadFeelingCounts(entries.map(e => e.id)).catch(() => []);
+      if (!cancelled) setFeelings(counts);
+    })();
+    return () => { cancelled = true; };
+  }, [digest]);
+
+  const report = useMemo(
+    () => (digest ? buildReport(digest.insights as InsightsWithReport, parseReflectionSections(digest.content)) : null),
+    [digest],
+  );
+
+  // A win said out loud or typed becomes an ordinary journal entry tagged "Win".
+  async function saveWin(text: string): Promise<boolean> {
+    try {
+      const userId = await currentUserId();
+      if (!userId) return false;
+      await queueEntry({
+        id: newEntryId(),
+        user_id: userId,
+        content: text,
+        created_at: new Date().toISOString(),
+        prompt_theme_id: null,
+        tags: [{ name: 'Win', category: 'custom' }],
+      });
+      syncPendingEntries().catch(() => {});
+      posthog?.capture('monthly_win_saved', { length: text.length });
+      return true;
+    } catch (e) {
+      console.warn('Saving a win failed:', e);
+      return false;
+    }
+  }
 
   async function handleRating(value: 'up' | 'down') {
     const newRating = rating === value ? null : value;
@@ -156,201 +191,91 @@ export default function MonthlyDigestScreen() {
     );
   }
 
-  const sections = parseReflectionSections(digest.content);
-  const showInsights = hasInsights(digest.insights);
-  const firstSectionBand = showInsights ? 1 : 0;
-  const feedbackBand = firstSectionBand + sections.length;
-  const feedbackBg = bandColour(feedbackBand);
+  if (!report) return null;
 
   return (
-    <WarmBackground style={{ backgroundColor: WHITE }}>
-      {/* Header */}
-      <View style={{ paddingHorizontal: 24, paddingTop: 60, paddingBottom: 14 }}>
-        <Pressable onPress={() => router.back()} style={{ alignSelf: 'flex-start', padding: 5, marginBottom: 17 }}>
-          <Feather name="arrow-left" size={22} color="#374151" />
-        </Pressable>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 7 }}>
-          <View style={{ width: 35, height: 35, borderRadius: 18, backgroundColor: '#E5D8F5', alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontSize: 18 }}>🌙</Text>
-          </View>
-          <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 10, letterSpacing: 1.3, textTransform: 'uppercase', color: '#6D4CAD' }}>
-            Your monthly reflection
-          </Text>
-        </View>
-        <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 30, lineHeight: 37, color: '#1c1917' }}>{formatMonth(digest.month_start)}</Text>
-        <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 21, color: '#78716c', marginTop: 7 }}>
-          A gentle look at what this month held for you.
-        </Text>
-      </View>
-
+    <WarmBackground style={{ backgroundColor: PAGE }}>
       <ScrollView
+        ref={scrollRef}
         style={{ flex: 1 }}
         showsVerticalScrollIndicator={false}
         keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
         scrollEventThrottle={16}
         onScroll={e => askRef.current?.onScroll(e.nativeEvent.contentOffset.y)}
         onScrollBeginDrag={() => askRef.current?.onDragState(true)}
         onScrollEndDrag={() => askRef.current?.onDragState(false)}
-        contentContainerStyle={{ paddingTop: 8 }}>
-        {showInsights && (
-          <View style={{ backgroundColor: bandColour(0), paddingHorizontal: 20, paddingTop: 22, paddingBottom: 24 }}>
-            <DigestInsightsPanel insights={digest.insights} flat />
-          </View>
-        )}
-        {sections.map((section, sectionIndex) => {
-          const band = bandColour(firstSectionBand + sectionIndex);
-          const tinted = band !== WHITE;
-          const style = sectionStyle(section.title);
-          const isPatterns = section.title?.toLowerCase().includes('pattern');
-          return (
-            <View key={`${sectionIndex}-${section.title ?? 'reflection'}`} style={{ backgroundColor: band, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 0 }}>
-              {sectionIndex === 0 && (
-                <>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 4 }}>
-                    <Feather name="coffee" size={14} color="#B07A37" />
-                    <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 12, color: '#8a7a6f' }}>
-                      Take your time with this one
-                    </Text>
-                  </View>
-                  <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 11, color: '#a8a29e', marginBottom: 18 }}>
-                    Select any words to ask about them
-                  </Text>
-                </>
-              )}
-              {section.title && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 13 }}>
-                  <View style={{ width: 27, height: 27, borderRadius: 14, backgroundColor: tinted ? '#ffffff' : style.background, alignItems: 'center', justifyContent: 'center' }}>
-                    <Feather name={style.icon} size={13} color={style.color} />
-                  </View>
-                  <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 12, color: style.color, letterSpacing: 0.2 }}>
-                    {section.title}
-                  </Text>
-                </View>
-              )}
-                {section.paragraphs.map((paragraph, paragraphIndex) => {
-                  const isBullet = paragraph.startsWith('•') || paragraph.startsWith('- ');
-                  const body = isBullet ? paragraph.replace(/^[•-]\s*/, '') : paragraph;
-                  const leadParagraph = sectionIndex === 0 && paragraphIndex === 0;
-                  const paragraphKey = `${sectionIndex}-${paragraphIndex}`;
-                  // **bold** spans, the same way BoldText shows them.
-                  const parts = body.split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map(part => {
-                    const bold = part.startsWith('**') && part.endsWith('**');
-                    return { text: bold ? part.slice(2, -2) : part, bold };
-                  });
-                  const plain = parts.map(part => part.text).join('');
-                  return (
-                    <View
-                      key={`${paragraphIndex}-${body.slice(0, 16)}`}
-                      style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingBottom: 22 }}>
-                      <View style={{ width: isBullet ? 8 : 7, height: isBullet ? 8 : 7, borderRadius: 4, marginTop: leadParagraph ? 10 : 8, backgroundColor: leadParagraph ? '#6D4CAD' : (isPatterns ? '#6D4CAD' : '#D9C8B6') }} />
-                      <TextInput
-                        multiline
-                        editable={false}
-                        scrollEnabled={false}
-                        selectionColor="#E85D2C"
-                        onSelectionChange={e => handleSelection(paragraphKey, plain, e.nativeEvent.selection)}
-                        style={{ flex: 1, padding: 0, margin: 0, fontFamily: leadParagraph ? 'Inter_500Medium' : 'Inter_400Regular', fontSize: leadParagraph ? 19 : 16.5, lineHeight: leadParagraph ? 29 : 27, color: '#292524', letterSpacing: 0.05 }}>
-                        {parts.map((part, i) => (
-                          <Text key={i} style={part.bold ? { fontFamily: 'Inter_700Bold' } : undefined}>{part.text}</Text>
-                        ))}
-                      </TextInput>
-                    </View>
-                  );
-                })}
-            </View>
-          );
-        })}
+        contentContainerStyle={{ paddingTop: insets.top + 4 }}>
+        <MonthlyReportView
+          report={report}
+          stats={stats}
+          feelings={feelings}
+          monthLabel={formatMonth(digest.month_start)}
+          monthName={new Date(`${digest.month_start}T00:00:00`).toLocaleDateString('en-US', { month: 'long' })}
+          onBack={() => router.back()}
+          onJump={y => scrollRef.current?.scrollTo({ y: Math.max(0, y + insets.top - 4), animated: true })}
+          onAsk={quote => askRef.current?.openWithQuote(quote)}
+          onSelect={handleSelection}
+          onSaveWin={saveWin}
+        />
 
-        <View style={{ backgroundColor: feedbackBg, paddingHorizontal: 20, paddingTop: 26, paddingBottom: 26 }}>
-          <View style={{ alignItems: 'center', paddingBottom: 18 }}>
-            <Text style={{ fontSize: 17 }}>✦</Text>
-            <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#8a7a6f', marginTop: 5 }}>
-              Keep what resonates. Leave the rest.
-            </Text>
-          </View>
-        {/* Rating */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, marginBottom: 13 }}>
-          <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#8a7a6f' }}>Did this feel true to your month?</Text>
-          <Pressable
-            onPress={() => handleRating('up')}
-            disabled={ratingLoading}
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: rating === 'up' ? '#dcfce7' : '#ffffff',
-              borderWidth: 1.5,
-              borderColor: rating === 'up' ? '#22c55e' : 'transparent',
-            }}>
-            <Text style={{ fontSize: 16 }}>👍</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => handleRating('down')}
-            disabled={ratingLoading}
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: rating === 'down' ? '#fee2e2' : '#ffffff',
-              borderWidth: 1.5,
-              borderColor: rating === 'down' ? '#ef4444' : 'transparent',
-            }}>
-            <Text style={{ fontSize: 16 }}>👎</Text>
-          </Pressable>
-        </View>
-
-        {/* Downvote feedback */}
-        {showFeedbackBox && !feedbackSent && (
-          <View style={{
-            marginBottom: 12, backgroundColor: '#ffffff', borderRadius: 14, padding: 14,
-            shadowColor: '#1c1917', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
-          }}>
-            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#1c1917', marginBottom: 8 }}>
-              Sorry this one missed. What was off?
-            </Text>
-            <TextInput
-              value={feedbackComment}
-              onChangeText={setFeedbackComment}
-              placeholder="e.g. didn't sound like me, missed what actually mattered this month…"
-              placeholderTextColor="#c4b9b0"
-              multiline
-              style={{
-                fontFamily: 'Inter_400Regular', fontSize: 13, color: '#292524', lineHeight: 18,
-                backgroundColor: '#f7f4ef', borderRadius: 10, padding: 10, minHeight: 60, marginBottom: 10,
-              }}
-            />
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ marginHorizontal: 20, backgroundColor: '#DDEBB5', borderRadius: 28, paddingHorizontal: 22, paddingVertical: 24, alignItems: 'center', gap: 6 }}>
+          <Ionicons name="sparkles" size={18} color="#2E3A12" />
+          <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 18, color: '#2E3A12', textAlign: 'center' }}>Keep what resonates. Leave the rest.</Text>
+          <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 13, color: '#5A6A44', marginTop: 4 }}>Did this feel true to your month?</Text>
+          <View style={{ flexDirection: 'row', gap: 12, marginTop: 6 }}>
+            {(['up', 'down'] as const).map(value => (
               <Pressable
-                onPress={() => setShowFeedbackBox(false)}
-                style={{ flex: 1, alignItems: 'center', paddingVertical: 10 }}>
-                <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 13, color: '#a8a29e' }}>Skip</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleSendFeedback}
-                disabled={!feedbackComment.trim()}
+                key={value}
+                onPress={() => handleRating(value)}
+                disabled={ratingLoading}
+                accessibilityLabel={value === 'up' ? 'Yes, this felt true' : 'No, this missed'}
                 style={{
-                  flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 10,
-                  backgroundColor: feedbackComment.trim() ? '#6D4CAD' : '#e7e2da',
+                  width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: rating === value ? (value === 'up' ? '#dcfce7' : '#fee2e2') : '#ffffff',
+                  borderWidth: 1.5, borderColor: rating === value ? (value === 'up' ? '#22c55e' : '#ef4444') : 'transparent',
                 }}>
-                <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#ffffff' }}>Send</Text>
+                <Feather name={value === 'up' ? 'thumbs-up' : 'thumbs-down'} size={18} color="#2E3A12" />
               </Pressable>
-            </View>
+            ))}
           </View>
-        )}
 
-        {feedbackSent && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-            <Feather name="check-circle" size={13} color="#3F7A3F" />
-            <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#3F7A3F' }}>Thanks — that helps.</Text>
-          </View>
-        )}
+          {showFeedbackBox && !feedbackSent && (
+            <View style={{ alignSelf: 'stretch', marginTop: 14, backgroundColor: '#ffffff', borderRadius: 16, padding: 14 }}>
+              <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#1c1917', marginBottom: 8 }}>
+                Sorry this one missed. What was off?
+              </Text>
+              <TextInput
+                value={feedbackComment}
+                onChangeText={setFeedbackComment}
+                placeholder="e.g. didn't sound like me, missed what actually mattered this month…"
+                placeholderTextColor="#c4b9b0"
+                multiline
+                style={{ fontFamily: 'Inter_400Regular', fontSize: 13, color: '#292524', lineHeight: 18, backgroundColor: '#f7f4ef', borderRadius: 10, padding: 10, minHeight: 60, marginBottom: 10 }}
+              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable onPress={() => setShowFeedbackBox(false)} style={{ flex: 1, alignItems: 'center', paddingVertical: 10 }}>
+                  <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 13, color: '#a8a29e' }}>Skip</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleSendFeedback}
+                  disabled={!feedbackComment.trim()}
+                  style={{ flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 10, backgroundColor: feedbackComment.trim() ? '#6D4CAD' : '#e7e2da' }}>
+                  <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 13, color: '#ffffff' }}>Send</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+
+          {feedbackSent && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}>
+              <Feather name="check-circle" size={13} color="#3F7A3F" />
+              <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 12, color: '#3F7A3F' }}>Thanks, that helps.</Text>
+            </View>
+          )}
         </View>
-        {/* Clear space under the last band so the ask button never covers it. */}
-        <View style={{ backgroundColor: WHITE, height: 110 }} />
+        {/* Clear space at the end so the ask bar never covers the last card. */}
+        <View style={{ height: 120 }} />
       </ScrollView>
 
       {selection && (

@@ -197,6 +197,51 @@ Journal entries:
 {{entries}}`,
   },
 
+  monthly_report: {
+    label: 'Monthly reflection — structured report (JSON)',
+    description: 'Fills in the monthly reflection screen: mood, quote, what was weighed vs felt, life areas, feelings, patterns, new things and pursuits. The code parses this JSON — keep the exact shape.',
+    placeholders: [
+      { name: 'feelings_section', description: 'The feelings tagged this month, with counts (may be empty)' },
+      { name: 'patterns_section', description: 'The patterns found this month, to be given a title and a sentence' },
+      { name: 'pursuits_section', description: 'Per-pursuit entries (may be empty)' },
+      ENTRIES,
+    ],
+    template: `You are a thoughtful, warm reflection companion. Read someone's journal entries from the past month and return ONLY a JSON object (no prose, no markdown fences) with this exact shape:
+
+{
+  "mood": {"word": string, "caption": string, "score": number},
+  "pull_quote": string,
+  "weighed": string,
+  "felt": string,
+  "life_areas": [{"area": string, "mood": "Heavy" | "Mixed" | "Light", "insight": string}],
+  "landed": {"headline": string, "closing": string},
+  "wins_missing": boolean,
+  "wins_note": string,
+  "feelings": [{"name": string, "description": string}],
+  "patterns": [{"pattern": string, "title": string, "body": string}],
+  "new_items": [{"category": string, "text": string}],
+  "pursuits": [{"name": string, "insights": string[]}]
+}
+
+Rules:
+- Write in second person ("you"). Be honest but kind. Be specific and grounded in the entries; never invent anything and never diagnose.
+- "mood.word": two to four words naming the month's overall tone (e.g. "Heavy, yet honest"). "caption": one sentence under 20 words. "score": 0 is very heavy, 1 is very light.
+- "pull_quote": one or two sentences (under 30 words) that capture the month's arc.
+- "weighed": what was on their mind on the surface, as a question or a short phrase (under 20 words). "felt": what lay underneath it emotionally (under 20 words).
+- "life_areas": 2 to 5 areas of life that clearly showed up (such as Career, Relationships, Self-worth, Health, Daily habits, Family, Money). "insight": one short line under 14 words.
+- "landed": "headline" is where it all came to rest, one sentence under 25 words. "closing" is one gentle sentence under 16 words.
+- "wins_missing": true if the entries are mostly about hard moments and good things went unwritten. "wins_note": one or two warm sentences inviting them to add a win, naming the month (empty if wins_missing is false).
+- "feelings": for the feelings listed below, one entry each, in the same order, using exactly the same "name". "description" is one sentence under 20 words saying when or why it came up this month. If none are listed, return an empty array.
+- "patterns": one entry for each pattern listed below, in the same order. "pattern" repeats the listed wording exactly. "title" is a short headline under 10 words. "body" is one or two sentences under 30 words grounded in the entries.
+- "new_items": for the patterns marked new, "category" is one word naming the area (Career, Overcommitment, Escape, Self-worth, ...) and "text" the short description.
+- "pursuits": one entry per pursuit listed below. "insights" is up to 3 short observations (under 14 words each) grounded in that pursuit's entries this month; an empty array if there is nothing real to say.
+- If there is too little material for a part, return a shorter or empty value rather than padding it.
+{{feelings_section}}{{patterns_section}}{{pursuits_section}}
+
+Journal entries:
+{{entries}}`,
+  },
+
   weekly_digest: {
     label: 'Weekly digest',
     description: 'The weekly reflection written to each user.',

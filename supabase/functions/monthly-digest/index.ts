@@ -103,6 +103,87 @@ async function generateInsights(
   return parseInsightsJson(raw);
 }
 
+type ReportJson = Record<string, unknown>;
+
+function cleanText(v: unknown, max = 400): string {
+  return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+// Keeps only well-formed parts of the AI's report, so the screen never has to guess.
+function sanitizeReport(raw: string): ReportJson | null {
+  const cleaned = raw.replace(/```json\s*|```\s*/g, '').trim();
+  let p: any;
+  try { p = JSON.parse(cleaned); } catch { return null; }
+  if (!p || typeof p !== 'object') return null;
+  const list = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : []);
+  const moodWord = cleanText(p.mood?.word, 60);
+  return {
+    mood: moodWord
+      ? { word: moodWord, caption: cleanText(p.mood?.caption), score: Math.min(1, Math.max(0, Number(p.mood?.score) || 0.5)) }
+      : null,
+    pull_quote: cleanText(p.pull_quote, 500),
+    weighed: cleanText(p.weighed),
+    felt: cleanText(p.felt),
+    life_areas: list(p.life_areas, 6)
+      .map((a: any) => ({
+        area: cleanText(a?.area, 40),
+        mood: ['Heavy', 'Mixed', 'Light'].includes(a?.mood) ? a.mood : 'Mixed',
+        insight: cleanText(a?.insight, 160),
+      }))
+      .filter((a: any) => a.area && a.insight),
+    landed: p.landed?.headline ? { headline: cleanText(p.landed.headline, 300), closing: cleanText(p.landed.closing, 200) } : null,
+    wins_missing: p.wins_missing === true,
+    wins_note: cleanText(p.wins_note, 400),
+    feelings: list(p.feelings, 40)
+      .map((f: any) => ({ name: cleanText(f?.name, 40), description: cleanText(f?.description, 240) }))
+      .filter((f: any) => f.name && f.description),
+    patterns: list(p.patterns, 20)
+      .map((x: any) => ({ pattern: cleanText(x?.pattern, 200), title: cleanText(x?.title, 120), body: cleanText(x?.body, 400) }))
+      .filter((x: any) => x.pattern && x.title),
+    new_items: list(p.new_items, 12)
+      .map((x: any) => ({ category: cleanText(x?.category, 30), text: cleanText(x?.text, 200) }))
+      .filter((x: any) => x.text),
+    pursuits: list(p.pursuits, 12)
+      .map((x: any) => ({
+        name: cleanText(x?.name, 160),
+        insights: list(x?.insights, 3).map((t: unknown) => cleanText(t, 160)).filter(Boolean),
+      }))
+      .filter((x: any) => x.name),
+  };
+}
+
+async function generateReport(
+  entriesText: string,
+  feelingsSection: string,
+  patternsSection: string,
+  pursuitsSection: string,
+  userId: string,
+  traceId: string,
+): Promise<ReportJson | null> {
+  const message = await anthropic.messages.create({
+    model: 'claude-sonnet-4-5',
+    max_tokens: 4000,
+    messages: [
+      {
+        role: 'user',
+        content: await getPrompt(supabase, 'monthly_report', {
+          feelings_section: feelingsSection,
+          patterns_section: patternsSection,
+          pursuits_section: pursuitsSection,
+          entries: entriesText,
+        }),
+      },
+    ],
+    ...(posthog ? {
+      posthogDistinctId: userId,
+      posthogTraceId: traceId,
+      posthogProperties: { $ai_session_id: `monthly-digest-${userId}` },
+    } : {}),
+  });
+  const raw = message.content[0].type === 'text' ? message.content[0].text : '';
+  return sanitizeReport(raw);
+}
+
 function isLastDayOfUtcMonth(now: Date): boolean {
   const tomorrow = new Date(now);
   tomorrow.setUTCDate(now.getUTCDate() + 1);
@@ -165,7 +246,7 @@ Deno.serve(async (req) => {
 
       const { data: monthEntries, error: monthError } = await supabase
         .from('journal_entries')
-        .select('content, created_at')
+        .select('id, content, created_at')
         .eq('user_id', user.id)
         .gte('created_at', monthStart.toISOString())
         .lt('created_at', nextMonthStart.toISOString())
@@ -249,13 +330,50 @@ ${pursuitBlocks}`;
 
       const insights = await generateInsights(entriesText, previousDigest?.insights ?? null, 'month', user.id, aiTraceId).catch(() => null);
 
+      // The feelings tagged this month, most frequent first, so the report can describe them.
+      const { data: tagRows } = await supabase
+        .from('entry_tags')
+        .select('tags(name, category)')
+        .in('entry_id', monthEntries.map(e => e.id));
+      const feelingCounts = new Map<string, number>();
+      for (const row of tagRows ?? []) {
+        const tag = (row as any).tags;
+        if (tag?.category === 'emotion') feelingCounts.set(tag.name, (feelingCounts.get(tag.name) ?? 0) + 1);
+      }
+      const topFeelings = [...feelingCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+      const feelingsSection = topFeelings.length
+        ? `\n\nFeelings the person tagged this month (name, times used):\n${topFeelings.map(([n, c]) => `- ${n} (${c})`).join('\n')}`
+        : '\n\nNo feelings were tagged this month.';
+
+      const previousPatternWords = new Set(
+        (previousDigest?.insights
+          ? [...previousDigest.insights.new_patterns, ...previousDigest.insights.repeating_patterns.map((p: PatternEntry) => p.pattern)]
+          : []) as string[],
+      );
+      const patternList = insights
+        ? [
+            ...insights.attention_patterns.map(p => ({ pattern: p.pattern, isNew: false })),
+            ...insights.repeating_patterns.filter(p => !insights.attention_patterns.some(a => a.pattern === p.pattern)).map(p => ({ pattern: p.pattern, isNew: false })),
+            ...insights.new_patterns.map(p => ({ pattern: p, isNew: !previousPatternWords.has(p) })),
+          ]
+        : [];
+      const patternsSection = patternList.length
+        ? `\n\nPatterns found this month (new ones are marked):\n${patternList.map(p => `- ${p.pattern}${p.isNew ? ' [new]' : ''}`).join('\n')}`
+        : '\n\nNo patterns were found this month.';
+      const pursuitsForReport = pursuitsPromptSection
+        ? `\n\nPursuits this month and what was logged against them:\n${pursuitsPromptSection.slice(pursuitsPromptSection.indexOf('Pursuit:'))}`
+        : '\n\nThere are no pursuits.';
+
+      const report = await generateReport(entriesText, feelingsSection, patternsSection, pursuitsForReport, user.id, aiTraceId).catch(() => null);
+      const storedInsights = insights || report ? { ...(insights ?? { moods: [], new_patterns: [], repeating_patterns: [], attention_patterns: [] }), ...(report ? { report } : {}) } : null;
+
       const { data: inserted, error: insertError } = await supabase
         .from('monthly_digests')
         .insert({
           user_id: user.id,
           content: digestContent,
           month_start: monthStartStr,
-          insights,
+          insights: storedInsights,
         })
         .select('id')
         .single();
