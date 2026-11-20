@@ -12,6 +12,7 @@ const DIR = FileSystem.documentDirectory;
 const PENDING_PATH = `${DIR}pending-entries.json`;
 const DRAFT_PATH = `${DIR}entry-draft.json`;
 const CACHE_PATH = `${DIR}entries-cache.json`;
+const EDIT_DRAFTS_PATH = `${DIR}entry-edit-drafts.json`;
 const CACHE_LIMIT = 300;
 
 // `core` and `mid` are set for feelings picked on the emotion wheel: where the
@@ -245,10 +246,61 @@ export async function loadDraft(): Promise<Draft | null> {
 // removed even if the writing screen is never opened again.
 export async function purgeExpiredDraft(): Promise<void> {
   await loadDraft();
+  await purgeExpiredEditDrafts();
 }
 
 export async function clearDraft(): Promise<void> {
   await FileSystem.deleteAsync(DRAFT_PATH, { idempotent: true }).catch(() => {});
+}
+
+// ---------- Drafts of edits to existing entries ----------
+
+// Unsaved changes to an entry that is already saved, kept per entry the same
+// way a new entry's draft is: written as you type, restored when you edit that
+// entry again, removed when you save or discard, and dropped two days after the
+// last edit.
+type EditDrafts = Record<string, { content: string; updated_at: string }>;
+
+function liveEditDrafts(all: EditDrafts): EditDrafts {
+  const now = Date.now();
+  const kept: EditDrafts = {};
+  for (const [id, d] of Object.entries(all)) {
+    if (d?.content?.trim() && now - Date.parse(d.updated_at) <= DRAFT_LIFETIME_MS) kept[id] = d;
+  }
+  return kept;
+}
+
+// `original` is the entry as saved: a draft identical to it is not a draft.
+export function saveEditDraft(entryId: string, content: string, original: string): Promise<void> {
+  return serial(async () => {
+    const all = liveEditDrafts(await readJson<EditDrafts>(EDIT_DRAFTS_PATH, {}));
+    if (!content.trim() || content === original) delete all[entryId];
+    else all[entryId] = { content, updated_at: new Date().toISOString() };
+    await writeJson(EDIT_DRAFTS_PATH, all).catch(() => {});
+  });
+}
+
+export async function loadEditDraft(entryId: string, original: string): Promise<Draft | null> {
+  const all = liveEditDrafts(await readJson<EditDrafts>(EDIT_DRAFTS_PATH, {}));
+  const d = all[entryId];
+  if (!d || d.content === original) return null;
+  return { content: d.content, savedAt: d.updated_at };
+}
+
+export function clearEditDraft(entryId: string): Promise<void> {
+  return serial(async () => {
+    const all = liveEditDrafts(await readJson<EditDrafts>(EDIT_DRAFTS_PATH, {}));
+    delete all[entryId];
+    await writeJson(EDIT_DRAFTS_PATH, all).catch(() => {});
+  });
+}
+
+async function purgeExpiredEditDrafts(): Promise<void> {
+  await serial(async () => {
+    const all = await readJson<EditDrafts>(EDIT_DRAFTS_PATH, {});
+    const kept = liveEditDrafts(all);
+    if (Object.keys(kept).length !== Object.keys(all).length) await writeJson(EDIT_DRAFTS_PATH, kept).catch(() => {});
+  });
 }
 
 // ---------- Cache of recent entries ----------
@@ -307,7 +359,7 @@ export async function removeTagsFromEntry(entryId: string, names: string[]): Pro
 
 // Deleting an account removes everything kept on the phone for it.
 export async function clearLocalJournalData(): Promise<void> {
-  await Promise.all([PENDING_PATH, DRAFT_PATH, CACHE_PATH].map(p =>
+  await Promise.all([PENDING_PATH, DRAFT_PATH, CACHE_PATH, EDIT_DRAFTS_PATH].map(p =>
     FileSystem.deleteAsync(p, { idempotent: true }).catch(() => {})
   ));
 }

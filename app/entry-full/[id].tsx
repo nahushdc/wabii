@@ -1,51 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, TextInput, Pressable, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform, Alert, Keyboard } from 'react-native';
+import { View, Text, Pressable, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform, Alert, Keyboard } from 'react-native';
 import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '@/lib/supabase';
-import { TagPicker, SelectedTag } from '@/components/tag-picker';
+import { SelectedTag } from '@/components/tag-picker';
+import { EntryComposer, Dictation } from '@/components/entry-composer';
+import { DraftBanner } from '@/components/draft-banner';
 import { WarmBackground } from '@/components/warm-background';
 import { useLiveTranscription } from '@/hooks/use-live-transcription';
 import { posthog } from '@/lib/posthog';
 import { trackEntryTagged } from '@/lib/analytics';
-import { getPendingEntries, loadCachedEntries } from '@/lib/offline-entries';
-
-function formatDuration(ms: number) {
-  const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-}
-
-function KeyboardDismissButton() {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, () => setVisible(true));
-    const hideSub = Keyboard.addListener(hideEvent, () => setVisible(false));
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
-
-  if (!visible) return null;
-  return (
-    <View style={{ alignItems: 'flex-end', paddingHorizontal: 24, paddingBottom: 10 }}>
-      <Pressable
-        onPress={() => Keyboard.dismiss()}
-        hitSlop={10}
-        style={{
-          width: 40, height: 40, borderRadius: 20, backgroundColor: '#ffffff',
-          alignItems: 'center', justifyContent: 'center',
-          shadowColor: '#1c1917', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2,
-        }}>
-        <Feather name="chevron-down" size={20} color="#78716c" />
-      </Pressable>
-    </View>
-  );
-}
+import { clearEditDraft, getPendingEntries, loadCachedEntries, loadEditDraft, saveEditDraft } from '@/lib/offline-entries';
 
 type Entry = {
   id: string;
@@ -97,25 +62,125 @@ export default function EntryDetailScreen() {
   const [error, setError] = useState('');
   // Set when this is the phone's own copy (not yet uploaded, or offline): read-only.
   const [localNotice, setLocalNotice] = useState('');
+  // Dictation appends speech onto whatever was already written. `base` is the
+  // text as it stood when the mic was tapped; each finalized phrase replaces the
+  // session transcript, so base + transcript is always the full text.
   const dictationBaseRef = useRef('');
-  // While dictating, keep the newest words in view as the text grows.
-  const dictationScrollRef = useRef<ScrollView>(null);
-  const { isRecording: isDictating, connecting: dictationConnecting, interimText, error: dictationError, durationMs, start: startDictationEngine, stop: stopDictationEngine } = useLiveTranscription({
+  const live = useLiveTranscription({
     analyticsSurface: 'entry_edit',
     onFinalTranscript: (sessionTranscript) => {
       const base = dictationBaseRef.current;
-      setContent(`${base}${base && sessionTranscript ? ' ' : ''}${sessionTranscript}`.trim());
+      const sep = base && sessionTranscript && !/\s$/.test(base) ? ' ' : '';
+      setContent(`${base}${sep}${sessionTranscript}`);
     },
   });
 
   async function startDictation() {
+    Keyboard.dismiss();
     dictationBaseRef.current = content;
-    await startDictationEngine();
+    await live.start();
   }
 
   async function stopDictation() {
-    await stopDictationEngine();
+    await live.stop();
   }
+
+  // Cancel throws away everything dictated this round, restoring the text as
+  // it was when the mic was tapped.
+  async function cancelDictation() {
+    await live.stop();
+    setContent(dictationBaseRef.current);
+  }
+
+  // Leaving the screen mid-dictation shouldn't leave the mic open.
+  const liveRef = useRef(live);
+  useEffect(() => { liveRef.current = live; });
+  useFocusEffect(
+    useCallback(() => () => { if (liveRef.current.isRecording) liveRef.current.stop(); }, [])
+  );
+
+  // Unsaved changes are kept on the phone as you type, the same way a new
+  // entry's draft is, so closing the app or leaving this screen never loses
+  // them. Saving or discarding removes the draft.
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [clearedDraft, setClearedDraft] = useState<{ content: string; savedAt: string } | null>(null);
+  // Only start writing drafts once any existing one has been read back, or the
+  // untouched text would overwrite it before it could be restored.
+  const [draftReady, setDraftReady] = useState(false);
+  // The draft as it was loaded, so reopening doesn't count as an edit and keep
+  // pushing back the day it expires.
+  const loadedDraftRef = useRef('');
+
+  // Opens the editor, restoring this entry's unsaved changes if there are any.
+  async function beginEditing(original: string) {
+    setDraftReady(false);
+    setClearedDraft(null);
+    setEditing(true);
+    const draft = await loadEditDraft(id, original);
+    if (draft) {
+      loadedDraftRef.current = draft.content;
+      setContent(draft.content);
+      setDraftSavedAt(draft.savedAt);
+    } else {
+      loadedDraftRef.current = original;
+      setContent(original);
+      setDraftSavedAt(null);
+    }
+    setDraftReady(true);
+  }
+
+  useEffect(() => {
+    if (!editing || !draftReady || !entry) return;
+    const t = setTimeout(() => {
+      if (content !== loadedDraftRef.current) saveEditDraft(id, content, entry.content);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [content, editing, draftReady, entry, id]);
+
+  // The ✕ and the banner's button both drop the changes, back to the saved text.
+  function discardEdits() {
+    if (!entry) return;
+    setEditing(false);
+    setDraftSavedAt(null);
+    setClearedDraft(null);
+    setContent(entry.content);
+    setEditTags(tags.map(t => ({ name: t.name, category: t.category })) as SelectedTag[]);
+    clearEditDraft(id);
+  }
+
+  function startFresh() {
+    if (!entry) return;
+    setClearedDraft({ content, savedAt: draftSavedAt ?? new Date().toISOString() });
+    loadedDraftRef.current = entry.content;
+    setContent(entry.content);
+    setDraftSavedAt(null);
+    clearEditDraft(id);
+  }
+
+  function undoStartFresh() {
+    if (!clearedDraft) return;
+    loadedDraftRef.current = '';
+    setContent(clearedDraft.content);
+    setDraftSavedAt(clearedDraft.savedAt);
+    setClearedDraft(null);
+  }
+
+  // Back while editing keeps the changes as a draft (written right now, not on
+  // the usual short delay) instead of throwing them away.
+  async function handleBack() {
+    if (editing && entry) {
+      if (live.isRecording) {
+        await live.stop();
+        await new Promise(r => setTimeout(r, 60));
+      }
+      await saveEditDraft(id, contentRef.current, entry.content);
+    }
+    router.back();
+  }
+
+  // The latest text, readable after awaits (dictation lands a moment after stop).
+  const contentRef = useRef(content);
+  useEffect(() => { contentRef.current = content; });
 
   useEffect(() => {
     async function fetchEntry() {
@@ -140,7 +205,7 @@ export default function EntryDetailScreen() {
         setEntry(entryData);
         setContent(entryData.content);
         // Coming from the screen after saving, the pencil there opens straight into editing.
-        if (edit === '1') setEditing(true);
+        if (edit === '1') beginEditing(entryData.content);
       }
       else if (entryRes.error && entryRes.error.code !== 'PGRST116') {
         // Couldn't reach the server: show the copy kept on the phone, read-only.
@@ -193,6 +258,9 @@ export default function EntryDetailScreen() {
       totalTags: editTags.length,
     });
 
+    clearEditDraft(id);
+    setDraftSavedAt(null);
+    setClearedDraft(null);
     setEntry(prev => prev ? { ...prev, content: content.trim() } : prev);
     setTags(editTags.map(t => ({ id: t.name, name: t.name, category: t.category })));
     setSaving(false);
@@ -210,6 +278,7 @@ export default function EntryDetailScreen() {
             setError(deleteError.message);
             return;
           }
+          clearEditDraft(id);
           posthog?.capture('journal_entry_deleted');
           router.replace('/(tabs)');
         },
@@ -241,24 +310,17 @@ export default function EntryDetailScreen() {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingHorizontal: 24, paddingTop: 64, paddingBottom: 16,
       }}>
-        <Pressable onPress={() => router.back()} style={{ padding: 4 }}>
+        <Pressable onPress={handleBack} style={{ padding: 4 }}>
           <Feather name="arrow-left" size={22} color="#78716c" />
         </Pressable>
         <View style={{ flexDirection: 'row', gap: 16 }}>
           {editing ? (
             <>
-              <Pressable
-                onPress={isDictating ? stopDictation : startDictation}
-                disabled={dictationConnecting}
-                style={{ padding: 4 }}>
-                {dictationConnecting
-                  ? <ActivityIndicator size="small" color="#a8a29e" />
-                  : <Feather name={isDictating ? 'square' : 'mic'} size={20} color={isDictating ? '#ef4444' : '#78716c'} />}
-              </Pressable>
-              <Pressable onPress={() => { setEditing(false); setContent(entry.content); setEditTags(tags.map(t => ({ name: t.name, category: t.category }))); }} style={{ padding: 4 }} disabled={isDictating}>
+              {/* Both wait while dictating, so a half-finished phrase isn't saved or thrown away. */}
+              <Pressable onPress={discardEdits} style={{ padding: 4, opacity: live.isRecording ? 0.35 : 1 }} disabled={live.isRecording}>
                 <Feather name="x" size={22} color="#a8a29e" />
               </Pressable>
-              <Pressable onPress={handleSave} style={{ padding: 4 }} disabled={saving || isDictating}>
+              <Pressable onPress={handleSave} style={{ padding: 4, opacity: live.isRecording ? 0.35 : 1 }} disabled={saving || live.isRecording}>
                 {saving
                   ? <ActivityIndicator size="small" color="#E85D2C" />
                   : <Feather name="check" size={22} color="#E85D2C" />}
@@ -269,7 +331,7 @@ export default function EntryDetailScreen() {
               <Pressable onPress={() => router.push(`/chat/${id}`)} style={{ padding: 4 }}>
                 <Feather name="message-circle" size={20} color="#78716c" />
               </Pressable>
-              <Pressable onPress={() => setEditing(true)} style={{ padding: 4 }}>
+              <Pressable onPress={() => beginEditing(entry.content)} style={{ padding: 4 }}>
                 <Feather name="edit-2" size={20} color="#78716c" />
               </Pressable>
               <Pressable onPress={handleDelete} style={{ padding: 4 }}>
@@ -282,61 +344,37 @@ export default function EntryDetailScreen() {
 
       {editing ? (
         <View style={{ flex: 1 }}>
-          <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}>
+          <View style={{ paddingHorizontal: 24, paddingBottom: 4 }}>
             <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 13, color: '#b07d4a' }}>
               {formatDate(entry.created_at)}
             </Text>
           </View>
 
-          {(error || dictationError) ? (
-            <View style={{ marginHorizontal: 24, marginBottom: 12, backgroundColor: '#fff1f0', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
-              <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 13, color: '#ef4444' }}>{error || dictationError}</Text>
+          <DraftBanner
+            savedAt={draftSavedAt}
+            cleared={Boolean(clearedDraft)}
+            actionLabel="Discard edits"
+            clearedText="Edits discarded"
+            onStartFresh={startFresh}
+            onUndo={undoStartFresh}
+          />
+
+          {error ? (
+            <View style={{ marginHorizontal: 24, marginTop: 8, backgroundColor: '#fff1f0', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 }}>
+              <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 13, color: '#ef4444' }}>{error}</Text>
             </View>
           ) : null}
 
-          {isDictating && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 24, marginBottom: 12 }}>
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#ef4444' }} />
-              <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 13, color: '#78716c' }}>
-                Listening… {formatDuration(durationMs)}
-              </Text>
-            </View>
-          )}
-
-          {/* A bounded, flex:1 multiline input handles its own internal
-              scrolling natively — an unbounded auto-growing one inside a
-              ScrollView can't be dragged to scroll once it fills the screen.
-              While dictating, content updates live from speech, so it's shown
-              as read-only text instead of an editable field — editing it
-              mid-dictation would fight with the incoming transcript. */}
-          {isDictating ? (
-            <ScrollView
-              ref={dictationScrollRef}
-              style={{ flex: 1 }}
-              contentContainerStyle={{ paddingHorizontal: 24, paddingVertical: 8 }}
-              onContentSizeChange={() => dictationScrollRef.current?.scrollToEnd({ animated: false })}>
-              <Text style={{ fontSize: 18, fontFamily: 'Inter_400Regular', color: '#1c1917', lineHeight: 30 }}>
-                {content}
-                {interimText ? <Text style={{ color: '#a8a29e' }}>{content ? ' ' : ''}{interimText}</Text> : null}
-              </Text>
-            </ScrollView>
-          ) : (
-            <TextInput
-              style={{
-                flex: 1,
-                paddingHorizontal: 24, paddingVertical: 8,
-                fontSize: 18, fontFamily: 'Inter_400Regular',
-                color: '#1c1917', lineHeight: 30,
-                textAlignVertical: 'top',
-              }}
-              value={content}
-              onChangeText={setContent}
-              multiline
-              autoFocus
-            />
-          )}
-          <TagPicker selected={editTags} onChange={setEditTags} />
-          <KeyboardDismissButton />
+          <EntryComposer
+            content={content} setContent={setContent}
+            tags={editTags} setTags={setEditTags}
+            autoFocus
+            dictation={{
+              isRecording: live.isRecording, connecting: live.connecting, interimText: live.interimText, error: live.error, errorKind: live.errorKind, offline: live.offline,
+              dismissError: live.dismissError, noticeAction: live.noticeAction,
+              amplitude: live.amplitude, start: startDictation, stop: stopDictation, cancel: cancelDictation,
+            } satisfies Dictation}
+          />
         </View>
       ) : (
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
