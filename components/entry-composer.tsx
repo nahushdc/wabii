@@ -58,8 +58,7 @@ function useBottomInset() {
   return keyboardVisible ? 12 : 32;
 }
 
-// The writing area and the controls under it (word count, tag button, mic with
-// its notices), shared by a new entry and by editing an existing one so the two
+// The writing area and the controls under it (tag button, mic with its notices), shared by a new entry and by editing an existing one so the two
 // can't drift apart. Anything that belongs to only one of them (a writing
 // prompt, say) goes in `topSlot`.
 export function EntryComposer({
@@ -81,7 +80,6 @@ export function EntryComposer({
   // While dictating, keep the newest words in view as the text grows.
   const dictationScrollRef = useRef<ScrollView>(null);
   const inputRef = useRef<TextInput>(null);
-  const wordCount = content.trim() === '' ? 0 : content.trim().split(/\s+/).length;
 
   // Focus once when the composer appears, not every time the text field is
   // swapped back in after dictating (that would pop the keyboard up again).
@@ -144,11 +142,6 @@ export function EntryComposer({
           <DictationNotice kind={dictation.errorKind} onDismiss={dictation.dismissError} onAction={dictation.noticeAction} />
         ) : (
           <>
-            {!dictation.isRecording ? (
-              <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#c4b9b0', marginBottom: 8 }}>
-                {`${wordCount} ${wordCount === 1 ? 'word' : 'words'}`}
-              </Text>
-            ) : null}
             <View style={{ width: '100%', alignItems: 'center' }}>
               {!dictation.isRecording && (
                 <Animated.View
