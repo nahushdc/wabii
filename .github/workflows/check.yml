@@ -22,4 +22,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Expo generates this file locally and it's git-ignored; it declares
+      # types for things like the CSS import, so recreate it here.
+      - run: echo '/// <reference types="expo/types" />' > expo-env.d.ts
       - run: npm run typecheck
