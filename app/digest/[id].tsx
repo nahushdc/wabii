@@ -6,6 +6,8 @@ import { supabase } from '@/lib/supabase';
 import { WarmBackground } from '@/components/warm-background';
 import { DigestInsightsPanel, type DigestInsights } from '@/components/digest-insights';
 import { BoldText } from '@/components/bold-text';
+import { posthog } from '@/lib/posthog';
+import { trackReflectionViewed } from '@/lib/analytics';
 
 type Digest = {
   id: string;
@@ -46,6 +48,7 @@ export default function DigestScreen() {
       if (data) {
         setDigest(data);
         setRating(data.rating ?? null);
+        trackReflectionViewed({ type: 'weekly', firstView: !data.seen_at });
         if (!data.seen_at) {
           const { error: seenErr } = await supabase
             .from('weekly_digests')
@@ -63,11 +66,14 @@ export default function DigestScreen() {
     const newRating = rating === value ? null : value;
     setRating(newRating);
     setRatingLoading(true);
-    await supabase
+    const { error } = await supabase
       .from('weekly_digests')
       .update({ rating: newRating })
       .eq('id', id);
     setRatingLoading(false);
+    if (!error && newRating) {
+      posthog?.capture('digest_rated', { digest_type: 'weekly', rating: newRating });
+    }
 
     if (newRating === 'down') {
       setShowFeedbackBox(true);

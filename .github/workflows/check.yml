@@ -1,0 +1,28 @@
+# Runs on every push and pull request: installs the app's packages exactly as
+# locked, then checks that the app's code fits together (TypeScript). Shows a
+# green tick or red cross on the pull request. It does not run the app.
+name: Check
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Expo generates this file locally and it's git-ignored; it declares
+      # types for things like the CSS import, so recreate it here.
+      - run: echo '/// <reference types="expo/types" />' > expo-env.d.ts
+      - run: npm run typecheck

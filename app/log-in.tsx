@@ -1,15 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View, Text, TextInput, Pressable, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { Link, router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '@/lib/supabase';
 import { signInWithGoogle } from '@/lib/auth';
+import { AppleSignInButton } from '@/components/apple-sign-in-button';
 import { PasswordInput } from '@/components/password-input';
 import { WarmBackground } from '@/components/warm-background';
+import { posthog } from '@/lib/posthog';
+import { posthogLogs } from '@/lib/posthog-logs';
 
 WebBrowser.maybeCompleteAuthSession();
 
 export default function LogInScreen() {
+  useEffect(() => { posthog?.capture('log_in_viewed'); }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -23,7 +27,11 @@ export default function LogInScreen() {
     const { error: err } = await supabase.auth.signInWithPassword({ email, password });
     setLoading(false);
     if (err) setError(err.message);
-    else router.replace('/(tabs)');
+    else {
+      posthog?.capture('user_logged_in', { login_method: 'email_password' });
+      posthogLogs.info('Authenticated session established', { auth_method: 'email_password' });
+      router.replace('/(tabs)');
+    }
   }
 
   async function handleGoogle() {
@@ -96,6 +104,9 @@ export default function LogInScreen() {
             ? <ActivityIndicator color="white" />
             : <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#ffffff' }}>Log in</Text>}
         </Pressable>
+
+        {/* Apple */}
+        <AppleSignInButton onError={setError} />
 
         {/* Google */}
         <Pressable

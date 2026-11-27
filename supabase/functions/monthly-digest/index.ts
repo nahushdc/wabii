@@ -1,15 +1,31 @@
 import "@supabase/functions-js/edge-runtime.d.ts"
 import { createClient } from 'npm:@supabase/supabase-js';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import AnthropicClient from 'npm:@anthropic-ai/sdk';
+import { Anthropic } from 'npm:@posthog/ai/anthropic';
+import { PostHog } from 'npm:posthog-node';
+import { getPrompt } from '../_shared/prompts.ts';
+import { getNotificationMessage } from '../_shared/notification-messages.ts';
+
+const posthogProjectToken = Deno.env.get('POSTHOG_PROJECT_TOKEN');
+const posthogHost = Deno.env.get('POSTHOG_HOST');
+const posthog = posthogProjectToken && posthogHost
+  ? new PostHog(posthogProjectToken, {
+      host: posthogHost,
+      privacyMode: true,
+      flushAt: 1,
+      flushInterval: 0,
+      enableExceptionAutocapture: true,
+    })
+  : undefined;
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 );
 
-const anthropic = new Anthropic({
-  apiKey: Deno.env.get('ANTHROPIC_API_KEY')!,
-});
+const anthropic = posthog
+  ? new Anthropic({ apiKey: Deno.env.get('ANTHROPIC_API_KEY')!, posthog })
+  : new AnthropicClient({ apiKey: Deno.env.get('ANTHROPIC_API_KEY')! });
 
 const NOTIFICATIONS_ENABLED = true;
 
@@ -52,6 +68,8 @@ async function generateInsights(
   entriesText: string,
   previousInsights: DigestInsights | null,
   periodLabel: string,
+  userId: string,
+  traceId: string,
 ): Promise<DigestInsights | null> {
   const knownPatterns: PatternEntry[] = previousInsights
     ? [
@@ -71,32 +89,99 @@ async function generateInsights(
     messages: [
       {
         role: 'user',
-        content: `Analyze these journal entries from the past ${periodLabel} and return ONLY a JSON object (no prose, no markdown fences) with this exact shape:
-
-{
-  "moods": string[],
-  "new_patterns": string[],
-  "repeating_patterns": [{"pattern": string, "count": number}],
-  "attention_patterns": [{"pattern": string, "count": number}]
-}
-
-Rules:
-- "moods": 2-6 single words or short phrases naming the emotional tones actually present across these entries (e.g. "anxious", "hopeful", "overwhelmed"). Be specific and varied, not generic.
-- "new_patterns": short (under 12 words) descriptions of genuine behavioral/emotional/thought patterns that appear for the FIRST time this period. Plain strings, no count (a new pattern is implicitly 1x).
-- "repeating_patterns": patterns that were also present in a previous period AND still genuinely show up here. Each is {"pattern": short description, "count": previous count + 1}. Reuse the SAME wording as the previous pattern when it's the same pattern, so it can be matched — only rephrase if the pattern itself has evolved.
-- "attention_patterns": a SUBSET of repeating_patterns (same {"pattern","count"} shape, same count) for ones that seem stuck, avoided, or causing ongoing distress — worth gently flagging. Do not diagnose. Leave empty if nothing genuinely warrants it.
-- Every pattern must be grounded in the actual entries below — never invent one, and never carry a previous pattern forward if it doesn't genuinely appear this period. If there's too little material, return shorter or empty arrays rather than padding them.
-- Keep each pattern description short enough to show as a single line in a UI.
-${previousPatternsSection}
-
-Journal entries:
-${entriesText}`,
+        content: await getPrompt(supabase, 'digest_insights', { period_label: periodLabel, previous_patterns_section: previousPatternsSection, entries: entriesText }),
       },
     ],
+    ...(posthog ? {
+      posthogDistinctId: userId,
+      posthogTraceId: traceId,
+      posthogProperties: { $ai_session_id: `monthly-digest-${userId}` },
+    } : {}),
   });
 
   const raw = message.content[0].type === 'text' ? message.content[0].text : '';
   return parseInsightsJson(raw);
+}
+
+type ReportJson = Record<string, unknown>;
+
+function cleanText(v: unknown, max = 400): string {
+  return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+// Keeps only well-formed parts of the AI's report, so the screen never has to guess.
+function sanitizeReport(raw: string): ReportJson | null {
+  const cleaned = raw.replace(/```json\s*|```\s*/g, '').trim();
+  let p: any;
+  try { p = JSON.parse(cleaned); } catch { return null; }
+  if (!p || typeof p !== 'object') return null;
+  const list = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max) : []);
+  const moodWord = cleanText(p.mood?.word, 60);
+  return {
+    mood: moodWord
+      ? { word: moodWord, caption: cleanText(p.mood?.caption), score: Math.min(1, Math.max(0, Number(p.mood?.score) || 0.5)) }
+      : null,
+    pull_quote: cleanText(p.pull_quote, 500),
+    weighed: cleanText(p.weighed),
+    felt: cleanText(p.felt),
+    life_areas: list(p.life_areas, 6)
+      .map((a: any) => ({
+        area: cleanText(a?.area, 40),
+        mood: ['Heavy', 'Mixed', 'Light'].includes(a?.mood) ? a.mood : 'Mixed',
+        insight: cleanText(a?.insight, 160),
+      }))
+      .filter((a: any) => a.area && a.insight),
+    landed: p.landed?.headline ? { headline: cleanText(p.landed.headline, 300), closing: cleanText(p.landed.closing, 200) } : null,
+    wins_missing: p.wins_missing === true,
+    wins_note: cleanText(p.wins_note, 400),
+    feelings: list(p.feelings, 40)
+      .map((f: any) => ({ name: cleanText(f?.name, 40), description: cleanText(f?.description, 240) }))
+      .filter((f: any) => f.name && f.description),
+    patterns: list(p.patterns, 20)
+      .map((x: any) => ({ pattern: cleanText(x?.pattern, 200), title: cleanText(x?.title, 120), body: cleanText(x?.body, 400) }))
+      .filter((x: any) => x.pattern && x.title),
+    new_items: list(p.new_items, 12)
+      .map((x: any) => ({ category: cleanText(x?.category, 30), text: cleanText(x?.text, 200) }))
+      .filter((x: any) => x.text),
+    pursuits: list(p.pursuits, 12)
+      .map((x: any) => ({
+        name: cleanText(x?.name, 160),
+        insights: list(x?.insights, 3).map((t: unknown) => cleanText(t, 160)).filter(Boolean),
+      }))
+      .filter((x: any) => x.name),
+  };
+}
+
+async function generateReport(
+  entriesText: string,
+  feelingsSection: string,
+  patternsSection: string,
+  pursuitsSection: string,
+  userId: string,
+  traceId: string,
+): Promise<ReportJson | null> {
+  const message = await anthropic.messages.create({
+    model: 'claude-sonnet-4-5',
+    max_tokens: 4000,
+    messages: [
+      {
+        role: 'user',
+        content: await getPrompt(supabase, 'monthly_report', {
+          feelings_section: feelingsSection,
+          patterns_section: patternsSection,
+          pursuits_section: pursuitsSection,
+          entries: entriesText,
+        }),
+      },
+    ],
+    ...(posthog ? {
+      posthogDistinctId: userId,
+      posthogTraceId: traceId,
+      posthogProperties: { $ai_session_id: `monthly-digest-${userId}` },
+    } : {}),
+  });
+  const raw = message.content[0].type === 'text' ? message.content[0].text : '';
+  return sanitizeReport(raw);
 }
 
 function isLastDayOfUtcMonth(now: Date): boolean {
@@ -138,8 +223,11 @@ Deno.serve(async (req) => {
     if (usersError) throw usersError;
 
     const results = [];
+    // Editable from the control panel; falls back to the built-in text.
+    const readyMessage = await getNotificationMessage(supabase, 'monthly_digest_ready');
 
     for (const user of users ?? []) {
+      const aiTraceId = crypto.randomUUID();
       if (user.monthly_reflections_enabled === false) {
         results.push({ user_id: user.id, status: 'skipped — monthly reflections disabled' });
         continue;
@@ -158,7 +246,7 @@ Deno.serve(async (req) => {
 
       const { data: monthEntries, error: monthError } = await supabase
         .from('journal_entries')
-        .select('content, created_at')
+        .select('id, content, created_at')
         .eq('user_id', user.id)
         .gte('created_at', monthStart.toISOString())
         .lt('created_at', nextMonthStart.toISOString())
@@ -219,24 +307,14 @@ ${pursuitBlocks}`;
         messages: [
           {
             role: 'user',
-            content: `You are a thoughtful, warm reflection companion. Below are someone's journal entries from the past month. Write a monthly reflection that feels personal and insightful — not generic.
-
-Your reflection should:
-- Take the longer view a month allows — notice arcs, shifts, and recurring themes that a single week wouldn't show
-- Notice specific patterns, themes, or recurring feelings across the entries
-- Highlight moments of growth, tension, or change — name them specifically
-- Be honest but kind — this is for the person's own reflection, not an evaluation
-- Feel like it was written by someone who actually read every word, not a summary bot
-- Use exactly this readable structure:
-  1. "## A month in view" followed by 2–3 short, thoughtful paragraphs.
-  2. "## Patterns I noticed" followed by 2–4 concise bullet points. Each bullet must name a recurring pattern and the context that supports it. Do not diagnose or present speculation as fact.
-  3. If pursuits are included below, add "## Your pursuits this month" followed by their short observations.
-- The patterns section is essential even if there are no pursuits. Only include patterns genuinely supported by the entries; if evidence is limited, say that gently instead of forcing a conclusion.
-${pursuitsPromptSection}
-Journal entries:
-${entriesText}`,
+            content: await getPrompt(supabase, 'monthly_digest', { pursuits_section: pursuitsPromptSection, entries: entriesText }),
           },
         ],
+        ...(posthog ? {
+          posthogDistinctId: user.id,
+          posthogTraceId: aiTraceId,
+          posthogProperties: { $ai_session_id: `monthly-digest-${user.id}` },
+        } : {}),
       });
 
       const digestContent = message.content[0].type === 'text' ? message.content[0].text : '';
@@ -250,7 +328,44 @@ ${entriesText}`,
         .limit(1)
         .maybeSingle();
 
-      const insights = await generateInsights(entriesText, previousDigest?.insights ?? null, 'month').catch(() => null);
+      const insights = await generateInsights(entriesText, previousDigest?.insights ?? null, 'month', user.id, aiTraceId).catch(() => null);
+
+      // The feelings tagged this month, most frequent first, so the report can describe them.
+      const { data: tagRows } = await supabase
+        .from('entry_tags')
+        .select('tags(name, category)')
+        .in('entry_id', monthEntries.map(e => e.id));
+      const feelingCounts = new Map<string, number>();
+      for (const row of tagRows ?? []) {
+        const tag = (row as any).tags;
+        if (tag?.category === 'emotion') feelingCounts.set(tag.name, (feelingCounts.get(tag.name) ?? 0) + 1);
+      }
+      const topFeelings = [...feelingCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+      const feelingsSection = topFeelings.length
+        ? `\n\nFeelings the person tagged this month (name, times used):\n${topFeelings.map(([n, c]) => `- ${n} (${c})`).join('\n')}`
+        : '\n\nNo feelings were tagged this month.';
+
+      const previousPatternWords = new Set(
+        (previousDigest?.insights
+          ? [...previousDigest.insights.new_patterns, ...previousDigest.insights.repeating_patterns.map((p: PatternEntry) => p.pattern)]
+          : []) as string[],
+      );
+      const patternList = insights
+        ? [
+            ...insights.attention_patterns.map(p => ({ pattern: p.pattern, isNew: false })),
+            ...insights.repeating_patterns.filter(p => !insights.attention_patterns.some(a => a.pattern === p.pattern)).map(p => ({ pattern: p.pattern, isNew: false })),
+            ...insights.new_patterns.map(p => ({ pattern: p, isNew: !previousPatternWords.has(p) })),
+          ]
+        : [];
+      const patternsSection = patternList.length
+        ? `\n\nPatterns found this month (new ones are marked):\n${patternList.map(p => `- ${p.pattern}${p.isNew ? ' [new]' : ''}`).join('\n')}`
+        : '\n\nNo patterns were found this month.';
+      const pursuitsForReport = pursuitsPromptSection
+        ? `\n\nPursuits this month and what was logged against them:\n${pursuitsPromptSection.slice(pursuitsPromptSection.indexOf('Pursuit:'))}`
+        : '\n\nThere are no pursuits.';
+
+      const report = await generateReport(entriesText, feelingsSection, patternsSection, pursuitsForReport, user.id, aiTraceId).catch(() => null);
+      const storedInsights = insights || report ? { ...(insights ?? { moods: [], new_patterns: [], repeating_patterns: [], attention_patterns: [] }), ...(report ? { report } : {}) } : null;
 
       const { data: inserted, error: insertError } = await supabase
         .from('monthly_digests')
@@ -258,7 +373,7 @@ ${entriesText}`,
           user_id: user.id,
           content: digestContent,
           month_start: monthStartStr,
-          insights,
+          insights: storedInsights,
         })
         .select('id')
         .single();
@@ -271,8 +386,8 @@ ${entriesText}`,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify([{
             to: user.push_token,
-            title: 'Your monthly reflection is ready 🌙',
-            body: 'A look back at your month, and the pursuits you explored.',
+            title: readyMessage.title,
+            body: readyMessage.body,
             sound: 'default',
             data: { monthly_digest_id: inserted.id },
           }]),
@@ -287,5 +402,7 @@ ${entriesText}`,
     });
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message }), { status: 500 });
+  } finally {
+    await posthog?.flush();
   }
 });

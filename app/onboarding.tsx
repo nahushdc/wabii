@@ -14,6 +14,7 @@ import { registerForPushNotifications } from '@/lib/notifications';
 import { COLORS } from '@/constants/colors';
 import { useLiveTranscription } from '@/hooks/use-live-transcription';
 import { useSetOnboardingComplete } from './_layout';
+import { posthog } from '@/lib/posthog';
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
@@ -27,6 +28,20 @@ const REASON_STARTERS = [
   'I just want a place to vent',
   'My therapist recommended journaling',
 ];
+
+type TimeAnswer = 'daily' | 'few_weekly' | 'weekly' | 'monthly' | 'rarely';
+
+// How often they sit with their own thoughts and feelings, most often first.
+const TIME_OPTIONS: { value: TimeAnswer; label: string }[] = [
+  { value: 'daily', label: 'Every day' },
+  { value: 'few_weekly', label: 'A few times a week' },
+  { value: 'weekly', label: 'About once a week' },
+  { value: 'monthly', label: 'About once a month' },
+  { value: 'rarely', label: 'Rarely or never' },
+];
+
+// Those who already do it most weeks get the "you've got a rhythm" screen; the rest get the reasons to start.
+const HAS_RHYTHM: TimeAnswer[] = ['daily', 'few_weekly'];
 
 const VALUE_PROPS = [
   { title: 'Get it out', description: 'Type it, talk it, or say it out loud.', chipBg: COLORS.primaryLight, haloBg: '#FBE3D3' },
@@ -80,6 +95,19 @@ export default function OnboardingScreen() {
   const isValueStep = !step;
   const isNameStep = step === 'name';
   const isReasonsStep = step === 'reasons';
+  const isTimeStep = step === 'time';
+  const isInsightStep = step === 'insight';
+  const [timeAnswer, setTimeAnswer] = useState<TimeAnswer | null>(null);
+
+  // Funnel names: no step parameter is the welcome screen; step=welcome is the
+  // final reminders screen (reached from the insight screen).
+  const funnelStep = !step ? 'welcome' : step === 'welcome' ? 'reminders' : step;
+  useEffect(() => {
+    posthog?.capture('onboarding_step_viewed', { step: funnelStep });
+    if (funnelStep === 'insight') posthog?.capture('onboarding_insight_viewed');
+  }, [funnelStep]);
+  const reasonUsedVoiceRef = useRef(false);
+  const reasonStarterCountRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [finishingAction, setFinishingAction] = useState<'enable' | 'skip' | null>(null);
   const [name, setName] = useState('');
@@ -101,13 +129,15 @@ export default function OnboardingScreen() {
     const trimmed = name.trim();
     if (trimmed) {
       setLoading(true);
-      await supabase.auth.updateUser({ data: { full_name: trimmed } });
+      const { error: nameErr } = await supabase.auth.updateUser({ data: { full_name: trimmed } });
       setLoading(false);
+      posthog?.capture('onboarding_name_saved', { has_name: true, saved: !nameErr });
     }
     router.replace('/onboarding?step=reasons');
   }
 
   function insertReasonStarter(phrase: string) {
+    reasonStarterCountRef.current += 1;
     setReasonText(prev => {
       const trimmed = prev.trim();
       if (!trimmed) return phrase;
@@ -117,6 +147,7 @@ export default function OnboardingScreen() {
   }
 
   async function startReasonMic() {
+    reasonUsedVoiceRef.current = true;
     dictationBaseRef.current = reasonText;
     await startReasonDictation();
   }
@@ -125,15 +156,24 @@ export default function OnboardingScreen() {
     const text = reasonText.trim();
     if (text) {
       setReasonsSaving(true);
+      let saved = false;
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         // email is required if this upsert ever has to INSERT (no row yet for
         // this id) — a bare {id, signup_reason} payload can't satisfy that.
-        await supabase.from('users').upsert({ id: user.id, email: user.email, signup_reason: text });
+        const { error: reasonErr } = await supabase.from('users').upsert({ id: user.id, email: user.email, signup_reason: text });
+        saved = !reasonErr;
       }
       setReasonsSaving(false);
+      // Only how they answered is recorded, never the words.
+      posthog?.capture('onboarding_reasons_saved', {
+        input_method: reasonUsedVoiceRef.current ? 'voice' : reasonStarterCountRef.current > 0 ? 'starter' : 'typed',
+        starter_count: reasonStarterCountRef.current,
+        character_count: text.length,
+        saved,
+      });
     }
-    router.replace('/onboarding?step=welcome');
+    router.replace('/onboarding?step=time');
   }
 
   function toggleReminder(index: number) {
@@ -152,6 +192,14 @@ export default function OnboardingScreen() {
   async function finish(withReminders: boolean, withPermission: boolean, action: 'enable' | 'skip') {
     setLoading(true);
     setFinishingAction(action);
+    let savedOk = false;
+    const reminderCount = withReminders ? selectedReminders.size : 0;
+    posthog?.capture('onboarding_reminders_set', {
+      enabled: withReminders && reminderCount > 0,
+      reminder_count: reminderCount,
+      // Asked for here; whether the person allowed it is not checked at this point.
+      notification_permission: withPermission ? 'requested' : 'not_requested',
+    });
 
     const save = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -175,6 +223,7 @@ export default function OnboardingScreen() {
       // this id) — a bare {id, onboarding_complete} payload can't satisfy that.
       const { error: upsertErr } = await supabase.from('users').upsert({ id: user.id, email: user.email, onboarding_complete: true });
       if (upsertErr) console.warn('Failed to persist onboarding_complete:', upsertErr.message);
+      else savedOk = true;
       // Push permission involves a native prompt the user may not respond to
       // right away — don't block finishing onboarding on it.
       if (withPermission) registerForPushNotifications(user.id);
@@ -190,6 +239,11 @@ export default function OnboardingScreen() {
     } finally {
       setLoading(false);
       setFinishingAction(null);
+      posthog?.capture('onboarding_completed', {
+        saved: savedOk,
+        reminders_enabled: withReminders,
+        reminder_count: withReminders ? selectedReminders.size : 0,
+      });
       setOnboardingComplete(true);
       router.replace('/(tabs)');
     }
@@ -247,7 +301,7 @@ export default function OnboardingScreen() {
             ))}
           </View>
 
-          <WelcomeCTA onPress={() => router.push('/onboarding?step=name')} label="Come on in" />
+          <WelcomeCTA onPress={() => { posthog?.capture('onboarding_welcome_continued'); router.push('/onboarding?step=name'); }} label="Come on in" />
         </View>
       </WarmBackground>
     );
@@ -293,7 +347,7 @@ export default function OnboardingScreen() {
               ? <ActivityIndicator color="white" />
               : <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#ffffff' }}>Continue</Text>}
           </Pressable>
-          <Pressable onPress={() => router.replace('/onboarding?step=reasons')} disabled={loading}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_skipped', { step: 'name' }); router.replace('/onboarding?step=reasons'); }} disabled={loading}>
             <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 14, color: '#a8a29e' }}>Skip for now</Text>
           </Pressable>
         </View>
@@ -381,11 +435,113 @@ export default function OnboardingScreen() {
               ? <ActivityIndicator color="white" />
               : <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#ffffff' }}>Continue</Text>}
           </Pressable>
-          <Pressable onPress={() => router.replace('/onboarding?step=welcome')} disabled={reasonsSaving} style={{ alignSelf: 'center' }}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_skipped', { step: 'reasons' }); router.replace('/onboarding?step=time'); }} disabled={reasonsSaving} style={{ alignSelf: 'center' }}>
             <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 14, color: '#a8a29e' }}>Skip for now</Text>
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      </WarmBackground>
+    );
+  }
+
+  if (isTimeStep) {
+    return (
+      <WarmBackground>
+        <View style={{ flex: 1, paddingHorizontal: 28, paddingTop: 64, paddingBottom: 40 }}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_back', { from_step: 'time' }); router.replace('/onboarding?step=reasons'); }} hitSlop={10} style={{ alignSelf: 'flex-start', padding: 4 }}>
+            <Feather name="arrow-left" size={22} color="#374151" />
+          </Pressable>
+          <View style={{ flex: 1, justifyContent: 'center' }}>
+            <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 24, color: '#1c1917', lineHeight: 31, marginBottom: 8 }}>
+              How often do you sit with your own thoughts and feelings?
+            </Text>
+            <View style={{ height: 16 }} />
+            {TIME_OPTIONS.map(opt => {
+              const selected = timeAnswer === opt.value;
+              return (
+                <Pressable
+                  key={opt.value}
+                  onPress={() => setTimeAnswer(opt.value)}
+                  style={{
+                    backgroundColor: selected ? '#FDE6DB' : '#ffffff',
+                    borderWidth: 1.5, borderColor: selected ? COLORS.primary : 'transparent',
+                    borderRadius: 16, paddingVertical: 17, paddingHorizontal: 18, marginBottom: 10,
+                  }}>
+                  <Text style={{ fontFamily: selected ? 'Inter_600SemiBold' : 'Inter_500Medium', fontSize: 15, color: '#1c1917' }}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Pressable
+            onPress={() => { posthog?.capture('onboarding_time_selected', { time_answer: timeAnswer }); router.replace('/onboarding?step=insight'); }}
+            disabled={!timeAnswer}
+            style={{
+              backgroundColor: timeAnswer ? COLORS.primary : '#e7e5e4',
+              borderRadius: 16, paddingVertical: 16, alignItems: 'center', width: '100%',
+            }}>
+            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#ffffff' }}>Continue</Text>
+          </Pressable>
+        </View>
+      </WarmBackground>
+    );
+  }
+
+  if (isInsightStep) {
+    const needsNudge = !timeAnswer || !HAS_RHYTHM.includes(timeAnswer);
+    return (
+      <WarmBackground>
+        <View style={{ flex: 1, paddingHorizontal: 28, paddingTop: 64, paddingBottom: 40 }}>
+          <Pressable onPress={() => { posthog?.capture('onboarding_step_back', { from_step: 'insight' }); router.replace('/onboarding?step=time'); }} hitSlop={10} style={{ alignSelf: 'flex-start', padding: 4 }}>
+            <Feather name="arrow-left" size={22} color="#374151" />
+          </Pressable>
+          <View style={{ flex: 1, justifyContent: 'center' }}>
+            {needsNudge ? (
+              <>
+                <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 14, color: '#78716c', marginBottom: 8 }}>
+                  Why it's worth showing up
+                </Text>
+                <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 72, color: COLORS.primary, lineHeight: 78 }}>56%</Text>
+                <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 24, color: '#1c1917', lineHeight: 31, marginTop: 10, marginBottom: 16 }}>
+                  said their mental health improved after a month of journaling
+                </Text>
+                <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 15, color: '#78716c', lineHeight: 23 }}>
+                  In a trial of adults with anxiety symptoms, compared with 31% who didn't journal. They wrote for 15 minutes, three times a week. A regular time makes that easier to keep up.
+                </Text>
+                <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 12, color: '#a8a29e', lineHeight: 17, marginTop: 14 }}>
+                  A small study of adults. Smyth et al., JMIR Mental Health, 2018.
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={{ fontFamily: 'Inter_700Bold', fontSize: 28, color: '#1c1917', lineHeight: 36, marginBottom: 16 }}>
+                  You've got a rhythm
+                </Text>
+                <Text style={{ fontFamily: 'Inter_400Regular', fontSize: 15, color: '#78716c', lineHeight: 23 }}>
+                  A light nudge on busy days keeps it going. Add one if you like. It's easy to change later.
+                </Text>
+              </>
+            )}
+          </View>
+          <Pressable
+            onPress={() => router.replace('/onboarding?step=welcome')}
+            style={{ backgroundColor: COLORS.primary, borderRadius: 16, paddingVertical: 16, alignItems: 'center', width: '100%' }}>
+            <Text style={{ fontFamily: 'Inter_600SemiBold', fontSize: 16, color: '#ffffff' }}>
+              {needsNudge ? 'Set my reminders' : 'Add a nudge'}
+            </Text>
+          </Pressable>
+          {!needsNudge && (
+            <Pressable
+              onPress={() => finish(false, false, 'skip')}
+              disabled={loading}
+              style={{ alignSelf: 'center', paddingTop: 16 }}>
+              {finishingAction === 'skip'
+                ? <ActivityIndicator size="small" color="#a8a29e" />
+                : <Text style={{ fontFamily: 'Inter_500Medium', fontSize: 14, color: '#a8a29e' }}>Skip</Text>}
+            </Pressable>
+          )}
+        </View>
       </WarmBackground>
     );
   }

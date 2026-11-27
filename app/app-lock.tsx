@@ -7,6 +7,7 @@ import { WarmBackground } from '@/components/warm-background';
 import { ReliableSwitch } from '@/components/reliable-switch';
 import { PinPad } from '@/components/pin-pad';
 import { createPinHash, verifyPin } from '@/lib/app-lock';
+import { trackAppLock } from '@/lib/analytics';
 
 type Stage = 'idle' | 'setup-new' | 'setup-confirm' | 'verify-disable' | 'verify-change' | 'change-new' | 'change-confirm';
 
@@ -47,8 +48,9 @@ export default function AppLockScreen() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     setSaving(true);
-    await supabase.from('users').update(fields).eq('id', user.id);
+    const { error } = await supabase.from('users').update(fields).eq('id', user.id);
     setSaving(false);
+    if (!error && typeof fields.app_lock_enabled === 'boolean') trackAppLock(fields.app_lock_enabled);
   }
 
   function handleToggle(value: boolean) {
